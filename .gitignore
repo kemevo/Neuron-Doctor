@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+data/
+config.yaml
+.env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+!demo/*.sqlite

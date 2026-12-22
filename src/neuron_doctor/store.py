@@ -1,0 +1,276 @@
+"""SQLite storage for subnet snapshots.
+
+One row per (netuid, block) in ``snapshots`` and one row per neuron in
+``neurons``. The same file feeds live checks, the incident timeline, replay and
+the packaged demo dataset, so all of them see identical data.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from .models import NeuronRecord, SubnetSnapshot
+
+SCHEMA_VERSION = 1
+
+_NEURON_COLUMNS = [
+    "uid",
+    "hotkey",
+    "coldkey",
+    "active",
+    "validator_permit",
+    "last_update",
+    "block_at_registration",
+    "rank",
+    "trust",
+    "consensus",
+    "incentive",
+    "dividends",
+    "pruning_score",
+    "emission_rao",
+    "alpha_stake_rao",
+    "tao_stake_rao",
+    "total_stake_rao",
+    "axon",
+    "vtrust",
+    "w_in_count",
+    "w_in_share",
+]
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY,
+    netuid INTEGER NOT NULL,
+    block INTEGER NOT NULL,
+    collected_at REAL NOT NULL,
+    source TEXT NOT NULL,
+    meta_json TEXT NOT NULL,
+    UNIQUE (netuid, block)
+);
+CREATE TABLE IF NOT EXISTS neurons (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+    uid INTEGER NOT NULL,
+    hotkey TEXT NOT NULL,
+    coldkey TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    validator_permit INTEGER NOT NULL,
+    last_update INTEGER NOT NULL,
+    block_at_registration INTEGER NOT NULL,
+    rank REAL NOT NULL,
+    trust REAL NOT NULL,
+    consensus REAL NOT NULL,
+    incentive REAL NOT NULL,
+    dividends REAL NOT NULL,
+    pruning_score REAL NOT NULL,
+    emission_rao INTEGER NOT NULL,
+    alpha_stake_rao INTEGER NOT NULL,
+    tao_stake_rao INTEGER NOT NULL,
+    total_stake_rao INTEGER NOT NULL,
+    axon TEXT,
+    vtrust REAL,
+    w_in_count INTEGER,
+    w_in_share REAL,
+    PRIMARY KEY (snapshot_id, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_neurons_hotkey ON neurons(hotkey);
+CREATE INDEX IF NOT EXISTS idx_snapshots_netuid_block ON snapshots(netuid, block);
+CREATE TABLE IF NOT EXISTS collector_runs (
+    id INTEGER PRIMARY KEY,
+    netuid INTEGER NOT NULL,
+    started_at REAL NOT NULL,
+    finished_at REAL NOT NULL,
+    ok INTEGER NOT NULL,
+    block INTEGER,
+    error TEXT
+);
+"""
+
+_NEURON_FIELDS = ", ".join(_NEURON_COLUMNS)
+_NEURON_PLACEHOLDERS = ", ".join("?" for _ in _NEURON_COLUMNS)
+
+
+class Store:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path, timeout=30)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        if self.path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.executescript(_SCHEMA)
+        self._conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        try:
+            yield self._conn
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+
+    # --- writes -------------------------------------------------------------
+
+    def save(self, snap: SubnetSnapshot) -> bool:
+        """Insert a snapshot. Returns False if that (netuid, block) already exists."""
+        with self._tx() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO snapshots(netuid, block, collected_at, source, meta_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    snap.netuid,
+                    snap.block,
+                    snap.collected_at,
+                    snap.source,
+                    json.dumps(snap.meta_dict(), sort_keys=True, default=str),
+                ),
+            )
+            if cur.rowcount == 0:
+                return False
+            snapshot_id = cur.lastrowid
+            rows = []
+            for n in snap.neurons:
+                d = n.to_dict()
+                rows.append(
+                    (snapshot_id, *[_to_sql(d[c]) for c in _NEURON_COLUMNS])
+                )
+            conn.executemany(
+                f"INSERT INTO neurons(snapshot_id, {_NEURON_FIELDS}) "
+                f"VALUES (?, {_NEURON_PLACEHOLDERS})",
+                rows,
+            )
+        return True
+
+    def record_run(
+        self, netuid: int, started_at: float, ok: bool, block: int | None, error: str | None
+    ) -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO collector_runs(netuid, started_at, finished_at, ok, block, error) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (netuid, started_at, time.time(), int(ok), block, error),
+            )
+
+    # --- reads --------------------------------------------------------------
+
+    def netuids(self) -> list[int]:
+        rows = self._conn.execute("SELECT DISTINCT netuid FROM snapshots ORDER BY netuid")
+        return [r[0] for r in rows]
+
+    def blocks(self, netuid: int, start: int | None = None, end: int | None = None) -> list[int]:
+        sql = "SELECT block FROM snapshots WHERE netuid = ?"
+        args: list = [netuid]
+        if start is not None:
+            sql += " AND block >= ?"
+            args.append(start)
+        if end is not None:
+            sql += " AND block <= ?"
+            args.append(end)
+        sql += " ORDER BY block"
+        return [r[0] for r in self._conn.execute(sql, args)]
+
+    def load(self, netuid: int, block: int) -> SubnetSnapshot | None:
+        row = self._conn.execute(
+            "SELECT id, meta_json FROM snapshots WHERE netuid = ? AND block = ?", (netuid, block)
+        ).fetchone()
+        if row is None:
+            return None
+        return self._build(row["id"], row["meta_json"])
+
+    def latest(self, netuid: int, at_or_before: int | None = None) -> SubnetSnapshot | None:
+        sql = "SELECT id, meta_json FROM snapshots WHERE netuid = ?"
+        args: list = [netuid]
+        if at_or_before is not None:
+            sql += " AND block <= ?"
+            args.append(at_or_before)
+        sql += " ORDER BY block DESC LIMIT 1"
+        row = self._conn.execute(sql, args).fetchone()
+        if row is None:
+            return None
+        return self._build(row["id"], row["meta_json"])
+
+    def iter_snapshots(
+        self, netuid: int, start: int | None = None, end: int | None = None
+    ) -> Iterator[SubnetSnapshot]:
+        for block in self.blocks(netuid, start, end):
+            snap = self.load(netuid, block)
+            if snap is not None:
+                yield snap
+
+    def hotkey_history(self, netuid: int, hotkey: str) -> list[tuple[int, NeuronRecord]]:
+        """(block, record) for every snapshot in which ``hotkey`` was registered."""
+        rows = self._conn.execute(
+            f"SELECT s.block, {', '.join('n.' + c for c in _NEURON_COLUMNS)} "
+            "FROM neurons n JOIN snapshots s ON s.id = n.snapshot_id "
+            "WHERE s.netuid = ? AND n.hotkey = ? ORDER BY s.block",
+            (netuid, hotkey),
+        )
+        out = []
+        for r in rows:
+            data = {c: r[c] for c in _NEURON_COLUMNS}
+            out.append((r["block"], _neuron_from_row(data)))
+        return out
+
+    def last_run(self) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM collector_runs ORDER BY finished_at DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def stats(self) -> dict:
+        snaps = self._conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+        neurons = self._conn.execute("SELECT COUNT(*) FROM neurons").fetchone()[0]
+        per = {}
+        for r in self._conn.execute(
+            "SELECT netuid, COUNT(*) c, MIN(block) lo, MAX(block) hi FROM snapshots GROUP BY netuid"
+        ):
+            per[r["netuid"]] = {"snapshots": r["c"], "first_block": r["lo"], "last_block": r["hi"]}
+        return {"snapshots": snaps, "neuron_rows": neurons, "subnets": per}
+
+    # --- helpers ------------------------------------------------------------
+
+    def _build(self, snapshot_id: int, meta_json: str) -> SubnetSnapshot:
+        meta = json.loads(meta_json)
+        rows = self._conn.execute(
+            f"SELECT {_NEURON_FIELDS} FROM neurons WHERE snapshot_id = ? ORDER BY uid",
+            (snapshot_id,),
+        )
+        neurons = [_neuron_from_row({c: r[c] for c in _NEURON_COLUMNS}) for r in rows]
+        meta["neurons"] = []
+        snap = SubnetSnapshot(**meta)
+        snap.neurons = neurons
+        return snap
+
+
+def _to_sql(value):
+    if isinstance(value, bool):
+        return int(value)
+    return value
+
+
+def _neuron_from_row(data: dict) -> NeuronRecord:
+    data = dict(data)
+    data["active"] = bool(data["active"])
+    data["validator_permit"] = bool(data["validator_permit"])
+    return NeuronRecord.from_dict(data)

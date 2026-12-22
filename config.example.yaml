@@ -1,0 +1,27 @@
+# Neuron Doctor configuration. Copy to config.yaml and edit.
+network: finney            # finney | test | local | ws(s):// URL
+fallback_endpoints: []     # extra RPC URLs tried if the default is down
+archive_endpoints: []      # needed only for --backfill-days (historical state)
+
+db_path: data/neuron-doctor.sqlite
+heartbeat_path: data/heartbeat.json
+
+collect:
+  # Subnets recorded in full (every UID). Watched hotkeys' subnets are added automatically.
+  netuids: [1, 13, 64]
+  interval_blocks: 100       # ~20 minutes; minimum 10
+  with_weights: true         # needed for "validators are not weighting you" diagnosis
+  min_request_interval_s: 0.5
+
+# Hotkeys to diagnose and alert on. Public addresses only: no keys, no wallet.
+watch: []
+#  - netuid: 13
+#    hotkey: 5F3sa2TJAWMqDhXG6jhV4N8ko9SxwGy8TpaNS1repo5EYjQX
+#    label: my-miner
+#    role: auto              # auto | miner | validator
+
+telegram:
+  enabled: false
+  # The token is read from this environment variable, never from this file.
+  token_env: NEURON_DOCTOR_TELEGRAM_TOKEN
+  chat_id_env: NEURON_DOCTOR_TELEGRAM_CHAT_ID

@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuron-doctor"
+version = "0.1.0"
+description = "Explains why a Bittensor miner or validator is not earning, and warns before it is deregistered."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "kemevo" }]
+keywords = ["bittensor", "subtensor", "monitoring", "diagnostics", "telegram", "prometheus"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+# The chain reader. Kept optional so tests, replay and the demo run offline.
+chain = ["bittensor==11.3.17"]
+alerts = ["httpx>=0.27"]
+metrics = ["prometheus_client>=0.20"]
+all = ["bittensor==11.3.17", "httpx>=0.27", "prometheus_client>=0.20"]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27", "prometheus_client>=0.20"]
+
+[project.scripts]
+neuron-doctor = "neuron_doctor.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # typer.Option defaults are the documented typer style

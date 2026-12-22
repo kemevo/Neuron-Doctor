@@ -1,0 +1,20 @@
+# Collector only for now; Prometheus and Grafana are added in a later milestone.
+services:
+  collector:
+    build: .
+    image: neuron-doctor:local
+    container_name: neuron-doctor-collector
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+      - ./config.yaml:/config/config.yaml:ro
+    env_file:
+      - path: .env
+        required: false
+    mem_limit: 512m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

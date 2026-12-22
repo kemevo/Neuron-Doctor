@@ -1,0 +1,16 @@
+# Config for docker compose: copy to ../config.yaml next to docker-compose.yml.
+network: finney
+fallback_endpoints: []
+archive_endpoints: []
+db_path: /data/neuron-doctor.sqlite
+heartbeat_path: /data/heartbeat.json
+collect:
+  netuids: [1, 13, 64]
+  interval_blocks: 100
+  with_weights: true
+  min_request_interval_s: 0.5
+watch: []
+telegram:
+  enabled: false
+  token_env: NEURON_DOCTOR_TELEGRAM_TOKEN
+  chat_id_env: NEURON_DOCTOR_TELEGRAM_CHAT_ID
