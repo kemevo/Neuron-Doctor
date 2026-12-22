@@ -89,6 +89,48 @@ def collect(
     collector.run()
 
 
+@app.command("rank-subnets")
+def rank_subnets(
+    config: Path = typer.Option("config.yaml", "--config", "-c"),
+    top: int = typer.Option(10, help="How many subnets to show."),
+    hours: float = typer.Option(24.0, help="Look-back window for registrations."),
+) -> None:
+    """Rank subnets by recent registrations (i.e. how often neurons get evicted)."""
+    from .chain import ChainError
+
+    cfg = _config(config)
+    src = _source(cfg)
+    head = src.current_block()
+    window = int(hours * 300)
+    rows = []
+    for netuid in src.netuids():
+        if netuid == 0:
+            continue
+        try:
+            snap = src.snapshot(netuid, with_weights=False)
+        except ChainError as exc:
+            console.print(f"[yellow]netuid {netuid}: {exc}[/yellow]")
+            continue
+        recent = sum(1 for n in snap.neurons if head - n.block_at_registration <= window)
+        rows.append((recent, netuid, snap.num_uids, snap.max_uids, snap.immunity_period, snap.name))
+    rows.sort(reverse=True)
+    out = [
+        {"netuid": n, "registrations": r, "uids": f"{u}/{m}", "immunity": i, "name": name}
+        for r, n, u, m, i, name in rows[:top]
+    ]
+    console.print_json(json.dumps({"head": head, "window_blocks": window, "top": out}))
+
+
+@app.command("inspect-chain")
+def inspect_chain(
+    netuid: int = typer.Argument(..., help="Subnet to inspect."),
+    config: Path = typer.Option("config.yaml", "--config", "-c"),
+) -> None:
+    """Print the raw field names the live chain returns (adapter self-check)."""
+    cfg = _config(config)
+    console.print_json(json.dumps(_source(cfg).raw_shape(netuid), default=str))
+
+
 @app.command("db-stats")
 def db_stats(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="SQLite database."),

@@ -128,6 +128,23 @@ class BittensorSource:
         except Exception as exc:  # noqa: BLE001
             raise ChainError(f"could not read the current block: {exc}") from exc
 
+    def netuids(self) -> list[int]:
+        try:
+            return sorted(int(s.netuid) for s in self._client.subnets.all())
+        except Exception as exc:  # noqa: BLE001
+            raise ChainError(f"could not list subnets: {exc}") from exc
+
+    def raw_shape(self, netuid: int) -> dict[str, Any]:
+        """Field names the live runtime returns (to check the adapter against the chain)."""
+        view = self._client.at()
+        graph = view.subnets.metagraph(netuid, commitments=False)
+        hyper = view.subnets.subnet_hyperparameters(netuid) or {}
+        return {
+            "block": view.block,
+            "graph_keys": sorted((getattr(graph, "raw", {}) or {}).keys()),
+            "hyperparams": _plain(dict(hyper)),
+        }
+
     def snapshot(
         self, netuid: int, block: int | None = None, *, with_weights: bool = True
     ) -> SubnetSnapshot:
