@@ -144,9 +144,36 @@ class Recorder:
             self.done[n] = start - HISTORY_WINDOW - 1
             self._advance(n, until=start, write=False)
             self.done[n] = start
+            if not self.log.seq:
+                self._standing(n, start)
             if logged.get(n, 0) > start:
                 self._advance(n, until=logged[n], write=False)
         return manifest
+
+    def _standing(self, netuid: int, start: int) -> None:
+        """Eviction warnings already open when the log starts, logged once as such.
+
+        The warm-up opened them from data before the start, so they were known
+        at the start and count from then; leaving them out would score the
+        first evictions as missed.
+        """
+        engine = self.steppers[netuid].engine
+        with Store(self.db, read_only=True) as store:
+            snap = store.load(netuid, start)
+        if snap is None:
+            return
+        for nr in snap.neurons:
+            f = engine.open_alerts(netuid, nr.hotkey).get(WARNING_CODE)
+            if f is None:
+                continue
+            self.log.write({
+                "type": "warning", "kind": "open_at_start", "severity": f.severity,
+                "netuid": netuid, "block": start, "snapshot_at": snap.collected_at,
+                "hotkey": nr.hotkey, "registered_at_block": nr.block_at_registration,
+                "uid": nr.uid, "rank": f.evidence.get("rank"),
+                "candidates": f.evidence.get("candidates"),
+                "eta_hours": f.evidence.get("eta_hours"),
+            })
 
     def _advance(self, netuid: int, until: int | None = None, write: bool = True) -> int:
         count = 0
@@ -222,10 +249,10 @@ def score(out: str) -> dict[str, Any]:
         warns: dict[tuple[str, int], list[int]] = {}
         incidents: list[tuple[tuple[str, int], int]] = []
         for r in mine:
-            if r["type"] == "warning" and r["kind"] in ("open", "escalate"):
+            if r["type"] == "warning" and r["kind"] in ("open", "escalate", "open_at_start"):
                 life = (r["hotkey"], r["registered_at_block"])
                 warns.setdefault(life, []).append(r["block"])
-                if r["kind"] == "open":
+                if r["kind"] in ("open", "open_at_start"):
                     incidents.append((life, r["block"]))
         gone: dict[tuple[str, int], list[int]] = {}
         evaluated = warned = 0

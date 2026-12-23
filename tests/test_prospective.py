@@ -48,6 +48,22 @@ def test_log_scores_like_the_replay_and_survives_a_restart(tmp_path):
     assert logged == opened
 
 
+def test_warnings_open_at_the_start_are_logged_once(tmp_path):
+    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        for _ in range(80):  # history before the start: the warm-up opens warnings
+            store.save(sim.snapshot())
+            sim.advance(100)
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    first = [r for r in read_log(out / "log.jsonl")[0] if r["kind"] == "open_at_start"] \
+        if (out / "log.jsonl").exists() else []
+    assert first, "the warm-up should leave some eviction warning open"
+    Recorder(str(db), str(out), [sim.netuid], "abc123").start()  # restart: not logged again
+    again = [r for r in read_log(out / "log.jsonl")[0] if r["kind"] == "open_at_start"]
+    assert len(again) == len(first)
+
+
 def test_frozen_rules_and_a_broken_chain_are_caught(tmp_path):
     sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
     with Store(db) as store:

@@ -904,7 +904,8 @@ function prospectiveBlock(p) {
       " follow every miner on each new snapshot and log each eviction warning the moment it is made, before anyone knows how it ends. " +
       "Nothing is recomputed afterwards, and no notification is sent. A warning counts as right or wrong only once its 48 hours have passed."),
     el("div", { class: "grid g4" },
-      kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " evictions warned so far", t.evaluated ? "ok" : ""),
+      kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " evictions warned so far" +
+        (t.evaluated < 30 ? " (too few to judge yet)" : ""), t.evaluated >= 30 ? "ok" : ""),
       kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
       kpi(fmt.int(t.pending), "warnings whose 48 hours are not over yet"),
       kpi(p.log_intact ? "intact" : "broken", "hash chain of the log (" + fmt.int(p.log_records) + " records)" + (gaps ? ", " + gaps + " collector gaps" : ""), p.log_intact ? "ok" : "critical")),

@@ -104,6 +104,11 @@ prospective test measures them on blocks they have never seen:
   Evictions and every processed snapshot are logged too. Each line carries the
   hash of the line before, so editing or removing a line later breaks the chain.
 - It watches every miner and sends no notification.
+- Before the start it steps through the three days of snapshots before the
+  start block without writing, as the live engine has that history too. The
+  eviction warnings that warm-up leaves open are written once, as
+  `open_at_start`, so the first evictions after the start are not scored as
+  missed.
 - `neuron-doctor prospective score` reads the log alone. It uses the same
   per-registration rules as the replay; a warning whose 48 hours have not
   passed is **pending**, and gaps in the collector's snapshots are listed.
