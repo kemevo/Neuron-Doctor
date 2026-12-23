@@ -66,3 +66,17 @@ def test_registration_rate_and_eta():
     victim_rank2 = eviction_order(history[-1])[1]
     risk = assess(history[-1], victim_rank2.hotkey, history)
     assert risk.rank == 2 and 1.5 <= risk.eta_hours <= 2.5
+
+
+def test_all_immune_subnet_still_has_an_eviction_order():
+    from neuron_doctor.fake import SimulatedSubnet
+    from neuron_doctor.risk import eviction_order, owner_immune_uids
+
+    sim = SimulatedSubnet(seed=2)
+    snap = sim.snapshot()
+    for n in snap.neurons:
+        n.block_at_registration = snap.block - 1  # everyone just registered
+    order = eviction_order(snap)
+    protected = owner_immune_uids(snap)
+    assert len(order) == len([n for n in snap.neurons if n.uid not in protected])
+    assert order[0].emission_rao == min(n.emission_rao for n in order)

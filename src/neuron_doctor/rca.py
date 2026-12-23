@@ -155,12 +155,23 @@ def diagnose(
                 ev.append(Evidence("incentive now", snap.block, round(n.incentive, 6)))
             if n.axon is None:
                 ev.append(Evidence("axon published on chain", snap.block, None))
+            never = bool(own_base) and base_count == 0
+            title = (
+                "No validator scores this miner" if never
+                else "Validators stopped scoring this miner"
+            )
+            explanation = (
+                "No validator sets weight on you now, and none did before either, "
+                "so you earn nothing. " if never else
+                "Fewer validators set weight on you than before, so your incentive falls. "
+            ) + (
+                "Usually validators cannot reach the miner, it answers with errors, or it "
+                "runs an outdated version."
+            )
             causes.append(Cause(
                 "VALIDATORS_NOT_WEIGHTING",
-                "Validators stopped scoring this miner",
-                "Fewer validators set weight on you than before, so your incentive falls. "
-                "Usually validators cannot reach the miner, it answers with errors, or it "
-                "runs an outdated version.",
+                title,
+                explanation,
                 "Test the axon port from another machine, read the miner log for rejected "
                 "or timed-out requests, and compare your version with the subnet's latest.",
                 ev,
@@ -174,19 +185,33 @@ def diagnose(
                 "Start the miner with the correct external IP and port so it serves its axon.",
                 [Evidence("axon", snap.block, None)],
             ))
-        # 4. Out-competed: still weighted by as many validators, but a smaller share.
+        # 4. Out-competed: as many validators weight it, but its share of their
+        # weight fell. (A count says nothing about *which* validators; the
+        # wording claims only what the data shows.)
         if own_base and own_change is not None and own_change < -30 and "SUBNET_WIDE_DROP" not in {
             c.code for c in causes
         }:
             base_count = statistics.median((r.w_in_count or 0) for r in own_base)
-            if n.w_in_count is not None and base_count > 0 and n.w_in_count >= base_count:
+            shares = [r.w_in_share for r in own_base if r.w_in_share is not None]
+            base_share = statistics.median(shares) if shares else None
+            share_fell = (
+                base_share is not None and n.w_in_share is not None
+                and n.w_in_share < 0.8 * base_share
+            )
+            if (
+                n.w_in_count is not None and base_count > 0
+                and n.w_in_count >= base_count and share_fell
+            ):
                 causes.append(Cause(
                     "OUTPERFORMED",
                     "Other miners are scoring higher",
-                    "The same validators still weight you, but give you a smaller share.",
+                    "As many validators weight you as before, but your share of their "
+                    "weight fell.",
                     "Compare your output with the top miners and the subnet's scoring code.",
                     [Evidence("own emission change %", snap.block, round(own_change, 1)),
-                     Evidence("validators weighting you", snap.block, n.w_in_count, base_count)],
+                     Evidence("validators weighting you", snap.block, n.w_in_count, base_count),
+                     Evidence("share of incoming weight", snap.block,
+                              round(n.w_in_share, 6), round(base_share, 6))],
                 ))
     else:
         if "WEIGHTS_INACTIVE" in findings or "WEIGHTS_STALE" in findings:

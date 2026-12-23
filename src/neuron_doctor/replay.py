@@ -38,9 +38,16 @@ class ReplayResult:
     last_block: int = 0
     horizon_hours: float = 48.0
     alerts: list[Alert] = field(default_factory=list)
+    observed_deregistrations: int = 0
+    excluded: dict[str, int] = field(default_factory=dict)
     evaluated_deregistrations: int = 0
     warned: int = 0
+    # Lead time is bounded by the snapshot interval: the hotkey went some time
+    # between its last snapshot and the next. ``lead_hours`` measures to the
+    # last snapshot that still had it (a lower bound), ``lead_hours_upper`` to
+    # the first one without it.
     lead_hours: list[float] = field(default_factory=list)
+    lead_hours_upper: list[float] = field(default_factory=list)
     unnecessary_alerts: int = 0
     judged_warnings: int = 0
     hotkey_weeks: float = 0.0
@@ -54,6 +61,10 @@ class ReplayResult:
     @property
     def median_lead_hours(self) -> float | None:
         return statistics.median(self.lead_hours) if self.lead_hours else None
+
+    @property
+    def median_lead_hours_upper(self) -> float | None:
+        return statistics.median(self.lead_hours_upper) if self.lead_hours_upper else None
 
     @property
     def unnecessary_per_hotkey_week(self) -> float | None:
@@ -78,10 +89,13 @@ class ReplayResult:
             "snapshots": self.snapshots,
             "blocks": [self.first_block, self.last_block],
             "horizon_hours": self.horizon_hours,
+            "deregistrations_observed": self.observed_deregistrations,
+            "deregistrations_excluded": dict(sorted(self.excluded.items())),
             "deregistrations_evaluated": self.evaluated_deregistrations,
             "warned_before_deregistration": self.warned,
             "recall": r(self.recall),
             "median_lead_hours": r(self.median_lead_hours, 1),
+            "median_lead_hours_upper": r(self.median_lead_hours_upper, 1),
             "eviction_warnings_judged": self.judged_warnings,
             "unnecessary_warnings": self.unnecessary_alerts,
             "warning_precision": r(self.precision),
@@ -122,7 +136,8 @@ def replay(
     watched_blocks: dict[str, int] = {}
     seen_count: dict[str, int] = {}
     warnings: dict[str, list[int]] = {}  # hotkey -> blocks where an eviction warning opened
-    deregs: list[tuple[str, int, int, bool]] = []  # hotkey, last seen, gone by, evaluable
+    # hotkey, last seen, gone by, reason it is excluded from scoring (None: scored)
+    deregs: list[tuple[str, int, int, str | None]] = []
 
     for snap in snapshots:
         if result is None:
@@ -147,8 +162,13 @@ def replay(
                     left = prev.immunity_period - (prev.block - old.block_at_registration)
                     # Only evictions we could have seen coming: observed for at
                     # least two snapshots and past immunity when last seen.
-                    ok = seen_count.get(old.hotkey, 0) >= 2 and left <= 0
-                    deregs.append((old.hotkey, prev.block, snap.block, ok))
+                    if seen_count.get(old.hotkey, 0) < 2:
+                        why = "seen_in_fewer_than_two_snapshots"
+                    elif left > 0:
+                        why = "still_immune_when_last_seen"
+                    else:
+                        why = None
+                    deregs.append((old.hotkey, prev.block, snap.block, why))
                     gone_now.add(old.hotkey)
         for n in snap.neurons:
             seen_count[n.hotkey] = seen_count.get(n.hotkey, 0) + 1
@@ -176,14 +196,20 @@ def replay(
     if result is None:
         raise ValueError("no snapshots to replay")
 
-    for hk, last_seen, gone_by, ok in deregs:
-        if not ok or (hotkeys is not None and hk not in hotkeys):
+    for hk, last_seen, gone_by, why in deregs:
+        if hotkeys is not None and hk not in hotkeys:
+            continue
+        result.observed_deregistrations += 1
+        if why is not None:
+            result.excluded[why] = result.excluded.get(why, 0) + 1
             continue
         result.evaluated_deregistrations += 1
         before = [b for b in warnings.get(hk, []) if gone_by - horizon <= b <= last_seen]
         if before:
             result.warned += 1
-            result.lead_hours.append((gone_by - min(before)) * BLOCK_SECONDS / 3600)
+            first = min(before)
+            result.lead_hours.append((last_seen - first) * BLOCK_SECONDS / 3600)
+            result.lead_hours_upper.append((gone_by - first) * BLOCK_SECONDS / 3600)
 
     gone_at: dict[str, list[int]] = {}
     for hk, _, g, _ in deregs:

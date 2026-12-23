@@ -4,7 +4,9 @@ On a full subnet a new registration evicts the non-immune neuron with the
 lowest emission; ties go to the older registration block, then the lower uid.
 A neuron is immune for ``immunity_period`` blocks after it registers, and the
 subnet owner may designate up to ``owner_immune_limit`` of its own neurons as
-immune. Validators get no special treatment from this rule.
+immune. Validators get no special treatment from this rule. Immunity is a
+preference, not a guarantee: when every neuron is immune, the lowest-emission
+immune neuron is evicted anyway (owner-immune neurons excepted).
 """
 
 from __future__ import annotations
@@ -45,11 +47,14 @@ def owner_immune_uids(snap: SubnetSnapshot) -> set[int]:
 
 
 def eviction_order(snap: SubnetSnapshot) -> list[NeuronRecord]:
-    """Non-immune neurons, next-to-be-evicted first."""
+    """Neurons that the next registrations would evict, next-to-be-evicted first.
+
+    Normally the non-immune neurons; if every neuron is immune, the immune ones,
+    since the chain then evicts the lowest-emission immune neuron.
+    """
     protected = owner_immune_uids(snap)
-    candidates = [
-        n for n in snap.neurons if immunity_left(n, snap) == 0 and n.uid not in protected
-    ]
+    pool = [n for n in snap.neurons if n.uid not in protected]
+    candidates = [n for n in pool if immunity_left(n, snap) == 0] or pool
     return sorted(candidates, key=lambda n: (n.emission_rao, n.block_at_registration, n.uid))
 
 

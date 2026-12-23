@@ -223,6 +223,18 @@ def _print_report(report) -> None:
         console.print("[green]no problems found[/green]")
 
 
+def _print_causes(d) -> None:
+    if d.headline:
+        console.print(f"\n[bold]{d.headline}[/bold]")
+    for c in d.causes:
+        console.print(f"likely cause ({c.confidence}): {c.title}")
+        console.print(f"          {c.explanation}")
+        for e in c.evidence:
+            ref = f" (before: {e.reference})" if e.reference is not None else ""
+            console.print(f"          evidence: {e.what} = {e.value}{ref} at block {e.block}")
+        console.print(f"          fix: {c.fix}")
+
+
 @app.command("check")
 def check_cmd(
     netuid: int = typer.Argument(...),
@@ -235,7 +247,7 @@ def check_cmd(
     """Diagnose one hotkey from recorded data."""
     from dataclasses import asdict
 
-    from .health import check
+    from .rca import diagnose
     from .replay import HISTORY_WINDOW
 
     with Store(db) as store:
@@ -244,13 +256,19 @@ def check_cmd(
             console.print(f"[red]no data for netuid {netuid} in {db}[/red]")
             raise typer.Exit(2)
         history = list(store.iter_snapshots(netuid, snap.block - HISTORY_WINDOW, snap.block))
-    report = check(snap, hotkey, role=role, history=history)
+    d = diagnose(snap, hotkey, history, role=role)
+    report = d.health
     if as_json:
         out = asdict(report)
         out["score"] = report.score
+        out["headline"] = d.headline
+        out["causes"] = [
+            {**asdict(c), "confidence": c.confidence} for c in d.causes
+        ]
         console.print_json(json.dumps(out, default=str))
     else:
         _print_report(report)
+        _print_causes(d)
 
 
 @app.command("timeline")
@@ -473,7 +491,7 @@ def demo_cmd(
     from datetime import UTC, datetime
 
     from .dataset import open_dataset
-    from .health import check
+    from .rca import diagnose
     from .replay import HISTORY_WINDOW, replay
     from .timeline import build_timeline
 
@@ -510,7 +528,9 @@ def demo_cmd(
             history = list(
                 store.iter_snapshots(netuid, snap.block - HISTORY_WINDOW, snap.block)
             )
-            _print_report(check(snap, hotkey, history=history))
+            d = diagnose(snap, hotkey, history)
+            _print_report(d.health)
+            _print_causes(d)
             evicted = [a for a in mine if a.code == "NOT_REGISTERED" and a.kind == "open"]
             if evicted:
                 gone = evicted[0].at

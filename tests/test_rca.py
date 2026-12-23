@@ -61,3 +61,23 @@ def test_smaller_share_from_the_same_validators_is_not_blamed_on_validators():
     history += _run(sim, 6)
     d = diagnose(sim.snapshot(), hk, history)
     assert "VALIDATORS_NOT_WEIGHTING" not in [c.code for c in d.causes]
+
+
+def test_count_alone_is_not_called_outperformed():
+    """Same number of validators but no drop in share: no 'outperformed' claim."""
+    from neuron_doctor.fake import SimulatedSubnet
+    from neuron_doctor.rca import diagnose
+
+    sim = SimulatedSubnet(seed=5)
+    history = []
+    for _ in range(80):
+        history.append(sim.snapshot())
+        sim.advance(100)
+    snap = sim.snapshot()
+    miner = next(n for n in snap.neurons if not n.validator_permit and n.w_in_count)
+    base = [s.by_uid(miner.uid) for s in history[:20]]
+    miner.emission_rao = int(0.3 * min(b.emission_rao for b in base if b) or 1)
+    miner.w_in_share = max(b.w_in_share or 0 for b in base if b)
+    miner.w_in_count = max(b.w_in_count or 0 for b in base if b)
+    d = diagnose(snap, miner.hotkey, history)
+    assert "OUTPERFORMED" not in {c.code for c in d.causes}
