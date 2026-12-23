@@ -6,6 +6,9 @@ import logging
 from typing import Protocol
 
 log = logging.getLogger(__name__)
+# The request URL carries the bot token; never let the HTTP client log it.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 TELEGRAM_MAX = 4000  # Telegram's limit is 4096 characters per message
 

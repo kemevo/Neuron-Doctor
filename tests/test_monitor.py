@@ -81,3 +81,12 @@ def test_telegram_notifier_posts_and_reports_failure(caplog):
 def test_long_messages_are_split():
     parts = _chunks("line\n" * 2000, 4000)
     assert len(parts) == 3 and all(len(p) <= 4000 for p in parts)
+
+
+def test_http_client_logs_cannot_leak_the_token():
+    import logging
+
+    import neuron_doctor.notify  # noqa: F401
+
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+    assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING
