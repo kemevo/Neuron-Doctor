@@ -1,0 +1,54 @@
+name: demo-dataset
+# Rebuilds the demo dataset from public Bittensor chain data and publishes it
+# as an asset of the "demo-data" release. Anyone can rerun it to check that
+# the demo is not hand-made.
+on:
+  workflow_dispatch:
+    inputs:
+      netuid:
+        description: Subnet
+        default: "102"
+      start_block:
+        description: First block
+        default: "9770000"
+      end_block:
+        description: Last block
+        default: "9785400"
+      hotkey:
+        description: Hotkey the demo follows
+        default: "5F211ox8pCqPHY8dQnPDneB3jUaiP1L2jEHN9LgHm86XXbvE"
+      name:
+        description: File name
+        default: "sn102-eviction.sqlite.gz"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[chain]"
+      - name: Read the block range from the chain
+        run: >
+          neuron-doctor build-dataset
+          --netuid "${{ inputs.netuid }}"
+          --start-block "${{ inputs.start_block }}"
+          --end-block "${{ inputs.end_block }}"
+          --hotkey "${{ inputs.hotkey }}"
+          --story "A real miner on subnet ${{ inputs.netuid }}, recorded block by block until it was deregistered"
+          --out "demo/${{ inputs.name }}"
+      - name: Run the demo on it
+        run: neuron-doctor demo --dataset "demo/${{ inputs.name }}"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view demo-data >/dev/null 2>&1 || \
+            gh release create demo-data --title "Demo data" \
+              --notes "Datasets cut from public Bittensor chain data by the demo-dataset workflow."
+          gh release upload demo-data "demo/${{ inputs.name }}" --clobber
+          sha256sum "demo/${{ inputs.name }}"

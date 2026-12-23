@@ -424,6 +424,43 @@ def export_dataset(
     console.print(f"wrote {n} snapshots to {out}")
 
 
+@app.command("build-dataset")
+def build_dataset(
+    out: Path = typer.Option(..., help="Dataset to write (.gz to compress)."),
+    netuid: int = typer.Option(..., help="Subnet to read."),
+    start_block: int = typer.Option(..., help="First block."),
+    end_block: int = typer.Option(..., help="Last block."),
+    step: int = typer.Option(100, help="Blocks between snapshots."),
+    hotkey: str = typer.Option(None, help="Hotkey the demo follows."),
+    story: str = typer.Option(None, help="One line shown at the top of the demo."),
+    config: Path = typer.Option(None, "--config", "-c", help="Optional config (endpoints)."),
+    verbose: bool = typer.Option(False, "-v"),
+) -> None:
+    """Rebuild a dataset straight from public chain data (needs an archive node)."""
+    import tempfile
+
+    from .collector import Collector
+    from .dataset import export_dataset
+
+    _setup_logging(verbose)
+    cfg = _config(config) if config else Config()
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "fetch.sqlite"
+        with Store(db) as store:
+            collector = Collector(_source(cfg), store, [netuid], interval_blocks=step)
+            n = collector.backfill(
+                netuid, 0, step, start_block=start_block, end_block=end_block
+            )
+        console.print(f"read {n} snapshots of netuid {netuid}")
+        notes = {"netuid": netuid, "start_block": start_block, "end_block": end_block}
+        if hotkey:
+            notes["hotkey"] = hotkey
+        if story:
+            notes["story"] = story
+        export_dataset(db, out, [netuid], notes=notes)
+    console.print(f"wrote {out}")
+
+
 @app.command("demo")
 def demo_cmd(
     dataset: Path = typer.Option(

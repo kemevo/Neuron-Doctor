@@ -110,3 +110,22 @@ def test_on_cycle_hook_errors_do_not_stop_collection(tmp_path):
     store, col = _collector(tmp_path, chain, [1], on_cycle=hook)
     assert col.collect_once() == {1: "saved"}
     assert seen == [{1: "saved"}]
+
+
+def test_backfill_can_read_a_fixed_block_range(tmp_path):
+    sim = SimulatedSubnet(netuid=1)
+
+    class Archive:
+        def current_block(self):
+            return sim.block + 50_000
+
+        def snapshot(self, netuid, block=None, *, with_weights=True):
+            snap = sim.snapshot()
+            snap.block = block
+            return snap
+
+    store = Store(tmp_path / "db.sqlite")
+    col = Collector(Archive(), store, [1], interval_blocks=100, sleep=lambda s: None)
+    start, end = sim.block + 1000, sim.block + 1500
+    assert col.backfill(1, 0, 100, start_block=start, end_block=end) == 6
+    assert store.blocks(1) == list(range(start, end + 1, 100))

@@ -114,9 +114,13 @@ class Collector:
         *,
         retries: int = 3,
         retry_wait_s: float = 10.0,
+        start_block: int | None = None,
+        end_block: int | None = None,
     ) -> int:
         """Read past snapshots from an archive node. Returns how many were saved.
 
+        By default the last ``days`` before the chain head; ``start_block`` and
+        ``end_block`` pick a fixed range instead (both included, newest first).
         Each block is retried ``retries`` times; the walk stops at the first
         block the node still cannot serve (state pruned, or no archive
         endpoint), keeping whatever it already saved.
@@ -124,11 +128,19 @@ class Collector:
         step = step_blocks or self.interval_blocks
         head = self.source.current_block()
         now = self._clock()
-        start = head - int(days * 86400 / BLOCK_SECONDS)
+        if end_block is not None:
+            top = min(end_block, head)
+            start = top - int(days * 86400 / BLOCK_SECONDS)
+            if start_block is not None:
+                start = start_block
+            blocks = range(top, start - 1, -step)
+        else:
+            start = head - int(days * 86400 / BLOCK_SECONDS)
+            blocks = range(head - step, start, -step)
         have = set(self.store.blocks(netuid, start, head))
         saved = 0
         # Newest first, so a pruned node still yields the most recent history.
-        for block in range(head - step, start, -step):
+        for block in blocks:
             if self._stop:
                 break
             if block in have:
