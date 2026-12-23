@@ -71,3 +71,36 @@ def test_web_opens_the_database_read_only(tmp_path):
 
     with pytest.raises(sqlite3.OperationalError):
         ro.save(SimulatedSubnet(seed=2).snapshot())
+
+
+def test_examples_docs_redirect_and_csv(client, tmp_path):
+    c, sim, snap = client
+    ex = c.get("/api/examples").json()
+    assert set(ex) == {"healthy", "at_risk", "critical"}
+    for kind, pick in ex.items():
+        if pick is None:
+            continue
+        assert snap.by_hotkey(pick["hotkey"]) is not None, kind
+        d = c.get(f"/api/diagnosis/{pick['netuid']}/{pick['hotkey']}").json()
+        assert d["score"] == pick["score"]
+    crit = ex["critical"]
+    if crit:
+        assert crit["worst"] == "critical" and crit["rank"] <= 3
+    if ex["healthy"]:
+        assert ex["healthy"]["worst"] == "ok"
+    page = c.get("/")
+    assert page.status_code == 200 and "/static/app.js?v=" in page.text
+    assert "/static/style.css?v=" in page.text and "/static/og.png" in page.text
+    assert c.get("/static/og.png").status_code == 200
+    r = c.get("/api/docs", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/#/api"
+    assert "/api/examples" in c.get("/api/openapi.json").json()["paths"]
+    acc = tmp_path / "acc2.json"
+    acc.write_text(json.dumps({"subnets": [{"netuid": 13, "blocks": [1, 2], "recall": 0.9,
+                                            "deregistrations_excluded": {"seen_once": 2}}]}))
+    app = create_app(str(tmp_path / "db.sqlite"), accuracy_path=str(acc), per_minute=1000)
+    csv = TestClient(app).get("/api/accuracy.csv")
+    assert csv.headers["content-type"].startswith("text/csv")
+    lines = csv.text.strip().splitlines()
+    assert lines[0].startswith("netuid,") and lines[1].startswith("13,")
+    assert "seen_once=2" in lines[1]

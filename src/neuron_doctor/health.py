@@ -120,6 +120,7 @@ def check(
         "incentive": n.incentive,
         "dividends": n.dividends,
         "emission_rao": n.emission_rao,
+        "validators_weighting": n.w_in_count,
         "immunity_blocks_left": risk.immunity_blocks_left,
         "eviction_rank": risk.rank,
         "eviction_candidates": risk.candidates,

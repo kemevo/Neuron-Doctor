@@ -116,6 +116,51 @@ def eviction_line(store: Store, netuid: int, top: int = 10) -> dict[str, Any]:
     }
 
 
+def examples(store: Store) -> dict[str, Any]:
+    """One real miner per state (healthy, at risk, critical) from the latest snapshots.
+
+    Lets a visitor try the diagnosis without knowing a hotkey. Every pick is a
+    live registered miner; a state with no match on any recorded subnet is None.
+    """
+    from .health import check
+
+    picks: dict[str, Any] = {"healthy": None, "at_risk": None, "critical": None}
+
+    def entry(snap, n, report, rate):
+        m = report.metrics
+        return {"netuid": snap.netuid, "name": snap.name, "hotkey": n.hotkey, "uid": n.uid,
+                "score": report.score, "worst": report.worst,
+                "rank": m.get("eviction_rank"), "candidates": m.get("eviction_candidates"),
+                "eta_hours": m.get("eviction_eta_hours"), **_freshness(snap)}
+
+    for netuid in store.netuids():
+        snap = store.latest(netuid)
+        if snap is None or not snap.is_full:
+            continue
+        rate = store.registrations_per_day(netuid, snap.block)
+        order = eviction_order(snap)
+
+        def first(cands, test, snap=snap, order=order, rate=rate):
+            for n in cands:
+                r = check(snap, n.hotkey, order=order, rate=rate)
+                if test(r):
+                    return entry(snap, n, r, rate)
+            return None
+
+        if picks["critical"] is None:
+            picks["critical"] = first(order[:3], lambda r: r.worst == "critical")
+        if picks["at_risk"] is None:
+            picks["at_risk"] = first(order[4:25], lambda r: r.worst != "ok")
+        if picks["healthy"] is None:
+            miners = sorted((n for n in snap.neurons if not n.validator_permit
+                             and n.w_in_count > 0), key=lambda n: -n.emission_rao)
+            mid = miners[len(miners) // 4:] or miners
+            picks["healthy"] = first(mid[:25], lambda r: r.worst == "ok")
+        if all(picks.values()):
+            break
+    return picks
+
+
 def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] = ()
              ) -> dict[str, Any]:
     from .simulate import DEFAULT_EMISSION_CHANGES
