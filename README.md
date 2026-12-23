@@ -18,11 +18,11 @@ Telegram before a deregistration, not after.
 | --- | --- |
 | Collector: periodic snapshots of whole subnets into SQLite | ✅ |
 | Chain reader on the official `bittensor` SDK (read-only, no keys) | ✅ |
-| Health checks: registration, immunity, eviction rank, incentive vs median | 🚧 |
-| Validator checks: weight freshness, VTrust, permit | 🚧 |
-| Evidence-based root cause analysis with suggested fixes | 🚧 |
-| Incident timeline per hotkey | 🚧 |
-| Replay mode over recorded data, with false-alarm measurement | 🚧 |
+| Health checks: registration, immunity, eviction rank, incentive vs median | ✅ |
+| Validator checks: weight freshness, VTrust, permit | ✅ |
+| Evidence-based root cause analysis with suggested fixes | ✅ (first version) |
+| Incident timeline per hotkey | ✅ |
+| Replay mode over recorded data, with false-alarm measurement | ✅ |
 | Telegram alerts (state changes, daily report) | 🚧 |
 | Prometheus `/metrics` and a Grafana dashboard | 🚧 |
 
@@ -44,6 +44,10 @@ pip install -e ".[all]"
 cp config.example.yaml config.yaml   # pick subnets and hotkeys
 neuron-doctor collect --once         # one snapshot per subnet
 neuron-doctor db-stats               # what has been recorded
+neuron-doctor check 13 <hotkey>      # diagnose a hotkey from recorded data
+neuron-doctor timeline 13 <hotkey>   # what happened to it, in order
+neuron-doctor replay                 # re-run the engine and score its warnings
+neuron-doctor rank-subnets           # subnets with the most registrations (evictions)
 ```
 
 No network? `neuron-doctor simulate` writes a reproducible synthetic database.
