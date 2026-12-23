@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: neuron-doctor
+    folder: Neuron Doctor
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

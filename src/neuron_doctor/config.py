@@ -48,6 +48,13 @@ class CollectConfig:
 
 
 @dataclass
+class MetricsConfig:
+    enabled: bool = False
+    port: int = 9108
+    addr: str = "0.0.0.0"
+
+
+@dataclass
 class Config:
     network: str = "finney"
     fallback_endpoints: list[str] = field(default_factory=list)
@@ -57,6 +64,7 @@ class Config:
     collect: CollectConfig = field(default_factory=CollectConfig)
     watch: list[WatchTarget] = field(default_factory=list)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
+    metrics: MetricsConfig = field(default_factory=MetricsConfig)
 
     @property
     def all_netuids(self) -> list[int]:
@@ -119,6 +127,13 @@ def parse_config(data: dict[str, Any] | None) -> Config:
             f"environment variable {telegram.token_env} instead"
         )
 
+    m_raw = data.get("metrics") or {}
+    metrics = MetricsConfig(
+        enabled=bool(m_raw.get("enabled", False)),
+        port=int(m_raw.get("port", 9108)),
+        addr=str(m_raw.get("addr", "0.0.0.0")),
+    )
+
     return Config(
         network=str(data.get("network", "finney")),
         fallback_endpoints=[str(e) for e in data.get("fallback_endpoints") or []],
@@ -128,6 +143,7 @@ def parse_config(data: dict[str, Any] | None) -> Config:
         collect=collect,
         watch=watch,
         telegram=telegram,
+        metrics=metrics,
     )
 
 

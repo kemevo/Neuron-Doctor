@@ -48,3 +48,15 @@ def test_example_config_parses():
     example = Path(__file__).resolve().parent.parent / "config.example.yaml"
     cfg = load_config(example)
     assert cfg.all_netuids
+
+
+def test_metrics_config_and_dashboard_json_are_valid():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    cfg = load_config(root / "deploy" / "config.docker.yaml")
+    assert cfg.metrics.enabled and cfg.metrics.port == 9108
+    dash = json.loads((root / "deploy/grafana/dashboards/neuron-doctor.json").read_text())
+    exprs = [t["expr"] for p in dash["panels"] for t in p["targets"]]
+    assert all("neuron_doctor_" in e for e in exprs)

@@ -89,6 +89,20 @@ def collect(
         raise typer.Exit(2)
     store = Store(cfg.db_path)
     monitor = _monitor(cfg, store) if cfg.watch and not once else None
+    exporter = None
+    if cfg.metrics.enabled and not once:
+        from .metrics import MetricsExporter
+
+        exporter = MetricsExporter(store, cfg.watch, netuids)
+        exporter.update()
+        exporter.serve(cfg.metrics.port, cfg.metrics.addr)
+
+    def on_cycle(_results):
+        if monitor:
+            monitor.poll()
+        if exporter:
+            exporter.update()
+
     collector = Collector(
         _source(cfg),
         store,
@@ -96,7 +110,7 @@ def collect(
         interval_blocks=cfg.collect.interval_blocks,
         with_weights=cfg.collect.with_weights,
         heartbeat_path=cfg.heartbeat_path,
-        on_cycle=(lambda _r: monitor.poll()) if monitor else None,
+        on_cycle=on_cycle if (monitor or exporter) else None,
     )
     if backfill_days > 0:
         for netuid in netuids:

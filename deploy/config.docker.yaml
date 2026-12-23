@@ -14,3 +14,7 @@ telegram:
   enabled: false
   token_env: NEURON_DOCTOR_TELEGRAM_TOKEN
   chat_id_env: NEURON_DOCTOR_TELEGRAM_CHAT_ID
+
+metrics:
+  enabled: true            # Prometheus /metrics endpoint (scraped by the compose prometheus)
+  port: 9108

@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 60s
+scrape_configs:
+  - job_name: neuron-doctor
+    static_configs:
+      - targets: ["collector:9108"]

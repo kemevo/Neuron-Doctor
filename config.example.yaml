@@ -25,3 +25,7 @@ telegram:
   # The token is read from this environment variable, never from this file.
   token_env: NEURON_DOCTOR_TELEGRAM_TOKEN
   chat_id_env: NEURON_DOCTOR_TELEGRAM_CHAT_ID
+
+metrics:
+  enabled: false           # Prometheus /metrics endpoint
+  port: 9108

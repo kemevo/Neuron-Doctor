@@ -23,8 +23,8 @@ Telegram before a deregistration, not after.
 | Evidence-based root cause analysis with suggested fixes | ✅ (first version) |
 | Incident timeline per hotkey | ✅ |
 | Replay mode over recorded data, with false-alarm measurement | ✅ |
-| Telegram alerts (state changes, daily report) | 🚧 |
-| Prometheus `/metrics` and a Grafana dashboard | 🚧 |
+| Telegram alerts (state changes, daily report) | ✅ |
+| Prometheus `/metrics` and a Grafana dashboard | ✅ |
 
 ## Principles
 
@@ -57,6 +57,12 @@ No network? `neuron-doctor simulate` writes a reproducible synthetic database.
 ```bash
 cp deploy/config.docker.yaml config.yaml
 docker compose up -d collector
+```
+
+Add Prometheus and Grafana (dashboard on `127.0.0.1:3000`):
+
+```bash
+docker compose --profile dashboard up -d
 ```
 
 The collector reads each subnet every `interval_blocks` (default 100 blocks,
