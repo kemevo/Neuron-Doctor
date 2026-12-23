@@ -122,10 +122,21 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
-        """Is recorded data available, and how fresh is it."""
+        """The API is up; how fresh the recorded data is, per subnet and overall.
+
+        ``api`` is about this service answering; ``data`` is about the collector:
+        operational (every subnet fresh), delayed, degraded (some subnet stale),
+        offline (every subnet stale) or unknown (no data)."""
         subs = service.subnets(store())
-        return {"ok": bool(subs), "subnets": len(subs),
-                "newest_minutes": min((s["age_minutes"] for s in subs), default=None)}
+        data = service.overall_status(subs)
+        count = {k: sum(1 for s in subs if s["status"] == k) for k in ("fresh", "delayed", "stale")}
+        return {"api": "ok", "data": data, "ok": data in ("operational", "delayed"),
+                "subnets": len(subs), **{f"subnets_{k}": v for k, v in count.items()},
+                "newest_minutes": min((s["age_minutes"] for s in subs), default=None),
+                "oldest_minutes": max((s["age_minutes"] for s in subs), default=None),
+                "per_subnet": [{k: s[k] for k in ("netuid", "name", "block", "age_minutes",
+                                                   "interval_minutes", "status", "coverage_24h")}
+                               for s in subs]}
 
     @app.get("/api/subnets")
     def subnets() -> list[dict]:

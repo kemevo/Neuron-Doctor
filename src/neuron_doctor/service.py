@@ -8,6 +8,7 @@ recorded, with the block and time they are about.
 
 from __future__ import annotations
 
+import statistics
 import time
 from dataclasses import asdict
 from typing import Any
@@ -24,13 +25,67 @@ HISTORY_BLOCKS = 2 * 7200
 SAMPLE_BLOCKS = 600
 
 
-def _freshness(snap) -> dict[str, Any]:
+DEFAULT_INTERVAL_BLOCKS = 100  # the collector's default: a snapshot every ~20 minutes
+DELAYED_INTERVALS = 2.5  # later than this many intervals: delayed
+STALE_INTERVALS = 6.0  # later than this: stale (2 hours at the default interval)
+
+
+def data_status(age_minutes: float, interval_minutes: float) -> str:
+    """fresh, delayed or stale, measured in the collector's own snapshot interval."""
+    if age_minutes <= DELAYED_INTERVALS * interval_minutes:
+        return "fresh"
+    if age_minutes <= STALE_INTERVALS * interval_minutes:
+        return "delayed"
+    return "stale"
+
+
+def _interval_blocks(store: Store | None, snap) -> int:
+    """The collector's interval for this subnet, from the gaps between recent snapshots."""
+    if store is None:
+        return DEFAULT_INTERVAL_BLOCKS
+    blocks = store.blocks(snap.netuid, snap.block - 20 * DEFAULT_INTERVAL_BLOCKS, snap.block)
+    gaps = [b - a for a, b in zip(blocks, blocks[1:], strict=False) if b > a]
+    return int(statistics.median(gaps)) if gaps else DEFAULT_INTERVAL_BLOCKS
+
+
+def _freshness(snap, store: Store | None = None) -> dict[str, Any]:
+    age = round((time.time() - snap.collected_at) / 60, 1)
+    interval = _interval_blocks(store, snap)
+    interval_min = interval * BLOCK_SECONDS / 60
+    status = data_status(age, interval_min)
     return {
         "block": snap.block,
         "collected_at": snap.collected_at,
-        "age_minutes": round((time.time() - snap.collected_at) / 60, 1),
+        "age_minutes": age,
         "source": snap.source,
+        "interval_minutes": round(interval_min, 1),
+        "status": status,
+        # True when the data is too old for an ETA or a place in line to be trusted.
+        "stale": status == "stale",
     }
+
+
+def overall_status(subs: list[dict[str, Any]]) -> str:
+    """operational / delayed / degraded / offline / unknown over all subnets."""
+    if not subs:
+        return "unknown"
+    states = [s["status"] for s in subs]
+    if all(x == "fresh" for x in states):
+        return "operational"
+    if all(x == "stale" for x in states):
+        return "offline"
+    if any(x == "stale" for x in states):
+        return "degraded"
+    return "delayed"
+
+
+def _coverage(store: Store, snap) -> float | None:
+    """Share of the expected snapshots recorded over the last day."""
+    interval = _interval_blocks(store, snap)
+    day = int(86400 / BLOCK_SECONDS)
+    got = len(store.blocks(snap.netuid, snap.block - day + 1, snap.block))
+    expected = max(1, day // interval)
+    return round(min(1.0, got / expected), 3)
 
 
 def subnets(store: Store) -> list[dict[str, Any]]:
@@ -41,7 +96,8 @@ def subnets(store: Store) -> list[dict[str, Any]]:
         if snap is None:
             continue
         out.append({"netuid": n, "name": snap.name, "neurons": len(snap.neurons),
-                    "full": snap.is_full, **_freshness(snap)})
+                    "full": snap.is_full, **_freshness(snap, store),
+                    "coverage_24h": _coverage(store, snap)})
     return out
 
 
@@ -77,7 +133,7 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     return {
         "netuid": netuid,
         "hotkey": hotkey,
-        "data": _freshness(snap),
+        "data": _freshness(snap, store),
         "registered": snap.by_hotkey(hotkey) is not None,
         "role": h.role,
         "uid": h.uid,
@@ -185,7 +241,7 @@ def eviction_line(store: Store, netuid: int, top: int = 10) -> dict[str, Any]:
     rate = store.registrations_per_day(netuid, snap.block)
     return {
         "netuid": netuid,
-        "data": _freshness(snap),
+        "data": _freshness(snap, store),
         "full": snap.is_full,
         "registrations_per_day": round(rate, 2),
         "candidates": len(order),
@@ -228,12 +284,14 @@ def examples(store: Store) -> dict[str, Any]:
                 "role": "miner", "score": report.score, "worst": report.worst,
                 "operational_score": operational_score(report), "eviction_risk": risk["level"],
                 "rank": m.get("eviction_rank"), "candidates": m.get("eviction_candidates"),
-                "eta_hours": m.get("eviction_eta_hours"), "live": True, **_freshness(snap)}
+                "eta_hours": m.get("eviction_eta_hours"), "live": True, **_freshness(snap, store)}
 
     for netuid in store.netuids():
         snap = store.latest(netuid)
         if snap is None or not snap.is_full:
             continue
+        if _freshness(snap, store)["stale"]:
+            continue  # old data is not shown as a live example
         rate = store.registrations_per_day(netuid, snap.block)
         order = [n for n in eviction_order(snap) if not n.validator_permit]
 
@@ -267,14 +325,16 @@ def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] 
         return {"error": f"no recorded data for subnet {netuid}"}
     rate = store.registrations_per_day(netuid, snap.block)
     emission_changes = tuple(sorted({0.0, *DEFAULT_EMISSION_CHANGES, *changes}))
-    return {"data": _freshness(snap),
+    return {"data": _freshness(snap, store),
             **asdict(simulate(snap, hotkey, rate, emission_changes=emission_changes))}
 
 
 def validator_xray(store: Store, netuid: int, hotkey: str, window_hours: float = 24.0
                    ) -> dict[str, Any]:
     x = xray(store, netuid, hotkey, window_blocks=int(window_hours * 3600 / BLOCK_SECONDS))
-    return {**asdict(x), "headline": x.headline()}
+    head = store.latest(netuid)
+    return {**asdict(x), "headline": x.headline(),
+            **({"data": _freshness(head, store)} if head is not None else {})}
 
 
 def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[str, Any]:
@@ -283,7 +343,7 @@ def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[
         return {"error": f"no recorded data for subnet {netuid}"}
     start = head.block - int(days * 86400 / BLOCK_SECONDS)
     snaps, places = store.timeline_snapshots(netuid, hotkey, start, head.block)
-    return {"netuid": netuid, "hotkey": hotkey,
+    return {"netuid": netuid, "hotkey": hotkey, "data": _freshness(head, store),
             "events": [asdict(e) for e in build_timeline(snaps, hotkey, places)]}
 
 

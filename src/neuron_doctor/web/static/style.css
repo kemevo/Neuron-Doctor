@@ -244,3 +244,7 @@ svg.chart text.lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 
 .risk-line { margin-top: 8px; font-size: 14px; color: var(--muted); text-align: center; }
 .risk-line b { text-transform: uppercase; font-family: var(--mono); }
 .risk-line.critical b { color: var(--bad); } .risk-line.warn b, .risk-line.watch b { color: var(--warn); }
+.notice.warn { border-color: var(--warn); }
+.notice.bad { border-color: var(--bad); }
+a.plain { color: inherit; text-decoration: none; }
+a.plain:hover { text-decoration: underline; }

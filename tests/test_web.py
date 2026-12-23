@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -14,6 +15,7 @@ from neuron_doctor.web.api import create_app  # noqa: E402
 @pytest.fixture
 def client(tmp_path):
     sim = SimulatedSubnet(seed=9, registrations_every=300)
+    sim.start_time = time.time() - 39 * 100 * 12  # the last snapshot is "now": fresh data
     path = tmp_path / "db.sqlite"
     with Store(path) as store:
         for _ in range(40):
@@ -129,3 +131,34 @@ def test_eviction_risk_is_shown_apart_from_health_with_labelled_evidence(client)
                 assert e["reference_kind"]
             if e["what"] == "eviction rank":
                 assert e["reference_kind"] == "warning threshold"
+
+
+def test_freshness_is_judged_per_subnet(client, tmp_path):
+    from neuron_doctor import service
+
+    c, sim, snap = client
+    h = c.get("/api/health").json()
+    assert h["api"] == "ok" and h["data"] == "operational" and h["subnets_fresh"] == 1
+    assert h["per_subnet"][0]["coverage_24h"] > 0
+    assert any(c.get("/api/examples").json().values())  # fresh data gives live examples
+    # Old data: never shown as a live example, and flagged on every answer.
+    old = SimulatedSubnet(seed=9, registrations_every=300)
+    path = tmp_path / "old.sqlite"
+    with Store(path) as store:
+        for _ in range(5):
+            store.save(old.snapshot())
+            old.advance(100)
+    stale = TestClient(create_app(str(path), per_minute=1000))
+    assert stale.get("/api/health").json()["data"] == "offline"
+    assert not any(stale.get("/api/examples").json().values())
+    hk = old.snapshot().neurons[5].hotkey
+    assert stale.get(f"/api/diagnosis/{old.netuid}/{hk}").json()["data"]["stale"] is True
+    # The overall status from a mix of subnets.
+    s = lambda *xs: [{"status": x} for x in xs]  # noqa: E731
+    assert service.overall_status(s("fresh", "fresh")) == "operational"
+    assert service.overall_status(s("fresh", "delayed")) == "delayed"
+    assert service.overall_status(s("fresh", "stale")) == "degraded"
+    assert service.overall_status(s("stale", "stale")) == "offline"
+    assert service.overall_status([]) == "unknown"
+    assert service.data_status(30, 20) == "fresh" and service.data_status(90, 20) == "delayed"
+    assert service.data_status(200, 20) == "stale"

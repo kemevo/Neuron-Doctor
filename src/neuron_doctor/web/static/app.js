@@ -63,6 +63,15 @@ const fmt = {
 const sevOf = (worst) => (worst === "critical" ? "critical" : worst === "warn" ? "warn" : "ok");
 const scoreSev = (s) => (s >= 80 ? "ok" : s >= 50 ? "warn" : "critical");
 
+// Recorded data that is late: say so wherever a place in line or a time left is shown.
+function staleNote(data) {
+  if (!data || !data.status || data.status === "fresh") return null;
+  return el("div", { class: "notice " + (data.stale ? "bad" : "warn") },
+    el("b", {}, "Recorded data is " + fmt.ago(data.age_minutes).replace(" ago", "") + " old. "),
+    data.stale ? "The place in line and the time left may have changed since; treat them as a snapshot from then, not now."
+      : "The collector is behind its usual " + Math.round(data.interval_minutes) + "-minute interval for this subnet.");
+}
+
 function busy(text) { put(app, el("p", { class: "muted skeleton" }, text)); }
 function fail(e) {
   put(app, el("div", { class: "card" }, el("h3", {}, "Something went wrong"),
@@ -163,16 +172,19 @@ async function home() {
       feature("replay", "Incident replay", "Could I have seen it coming?",
         "A real eviction from mainnet, snapshot by snapshot, with the alerts the engine sent along the way.")));
 
-  const [subs, acc, rep, ex] = await Promise.all([api("subnets").catch(() => []), api("accuracy").catch(() => null),
-    api("replay").catch(() => null), api("examples").catch(() => null)]);
+  const [subs, acc, rep, ex, hl] = await Promise.all([api("subnets").catch(() => []), api("accuracy").catch(() => null),
+    api("replay").catch(() => null), api("examples").catch(() => null), api("health").catch(() => null)]);
 
-  // freshness strip
-  if (subs.length) {
-    const age = Math.min(...subs.map((s) => s.age_minutes));
-    const live = age < 45;
-    put(status, el("span", { class: "dot " + (live ? "ok" : "warn") }),
-      live ? "Mainnet data online" : "Mainnet data delayed", el("span", { class: "sep" }, "·"),
-      subs.length + " subnets monitored", el("span", { class: "sep" }, "·"), "updated " + fmt.ago(age),
+  // freshness strip: judged per subnet, so one late subnet is not hidden by a fresh one
+  if (subs.length && hl) {
+    const state = hl.data;
+    const late = hl.subnets_delayed + hl.subnets_stale;
+    const text = { operational: "Mainnet data online", delayed: "Data delayed on " + late + " of " + hl.subnets + " subnets",
+      degraded: "Data stale on " + hl.subnets_stale + " of " + hl.subnets + " subnets", offline: "Recorded data is stale", unknown: "No recorded data yet" }[state];
+    const dot = { operational: "ok", delayed: "warn", degraded: "warn", offline: "critical", unknown: "warn" }[state];
+    put(status, el("span", { class: "dot " + dot }), el("a", { href: "#/status", class: "plain" }, text), el("span", { class: "sep" }, "·"),
+      subs.length + " subnets monitored", el("span", { class: "sep" }, "·"),
+      state === "operational" ? "updated " + fmt.ago(hl.newest_minutes) : "oldest " + fmt.ago(hl.oldest_minutes),
       el("span", { class: "sep" }, "·"), "read-only");
   } else put(status, el("span", { class: "dot warn" }), "No recorded data yet");
 
@@ -197,7 +209,7 @@ async function home() {
   }
   if (subs.length) {
     append(kpis, kpi(subs.length, "subnets monitored"),
-      kpi(fmt.ago(Math.min(...subs.map((s) => s.age_minutes))).replace(" ago", ""), "since the latest snapshot"));
+      kpi(fmt.ago(Math.max(...subs.map((s) => s.age_minutes))).replace(" ago", ""), "since the latest snapshot on the slowest subnet"));
     put(subnets, subs.map((s) => el("a", { class: "chip", href: "#/subnet/" + s.netuid },
       el("span", { class: "num" }, "SN" + s.netuid), s.name || "subnet " + s.netuid)));
   }
@@ -303,7 +315,7 @@ async function diagView(netuid, hotkey) {
   const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", none: "not registered" };
   const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", none: "" };
   const eta = has(m.eviction_eta_hours) ? "≈ " + fmt.hours(m.eviction_eta_hours) : null;
-  const wrap = el("div", { class: "stack" });
+  const wrap = el("div", { class: "stack" }, staleNote(d.data));
   if (r.level === "critical" || r.level === "warn") {
     wrap.append(el("div", { class: "verdict " + r.level },
       el("b", {}, r.level === "critical" ? "Close to eviction: " : "Eviction warning: ", r.reason || ""),
@@ -398,7 +410,7 @@ function baselineBox(netuid, hotkey, d) {
 
 async function xrayView(netuid, hotkey) {
   const x = await api("xray/" + netuid + "/" + hotkey);
-  const wrap = el("div", { class: "stack" }, el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
+  const wrap = el("div", { class: "stack" }, staleNote(x.data), el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
     x.validators.some((v) => v.status === "reduced") ? "warn" : "ok") }, el("b", {}, x.headline)));
   if (x.baseline_blocks) {
     const ago = (b) => (x.block - b) * 12 / 3600;
@@ -439,7 +451,7 @@ async function simView(netuid, hotkey) {
     put(out, el("p", { class: "muted skeleton" }, "Simulating…"));
     try {
       const s = await api("survival/" + netuid + "/" + hotkey + "?change=" + encodeURIComponent(input.value || 0));
-      put(out, simTable(s));
+      put(out, staleNote(s.data), simTable(s));
     } catch (e) { put(out, el("p", { class: "err" }, e.message)); }
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
@@ -696,6 +708,32 @@ function hookChart(s, tip, frames, onPick) {
   s.addEventListener("click", (ev) => onPick(indexAt(ev)));
 }
 
+// ---------------------------------------------------------------- status
+async function statusPage() {
+  busy("Checking the recorded data…");
+  let h;
+  try { h = await api("health"); } catch (e) { fail(e); return; }
+  const label = { operational: "Operational", delayed: "Delayed", degraded: "Degraded", offline: "Offline", unknown: "Unknown" };
+  const sev = { operational: "ok", delayed: "warn", degraded: "warn", offline: "critical", unknown: "" };
+  const subSev = { fresh: "ok", delayed: "warn", stale: "critical" };
+  put(app,
+    el("div", { class: "eyebrow" }, "Data status"),
+    el("h1", { class: "page" }, label[h.data] || h.data),
+    el("p", { class: "lead" }, "The API is answering. Below is how fresh the recorded chain data is on each subnet. A subnet is delayed after 2.5 of its " +
+      "usual snapshot intervals without a new snapshot, and stale after 6; diagnoses on stale data say so."),
+    el("div", { class: "grid g4" }, kpi(fmt.int(h.subnets_fresh), "subnets fresh", "ok"), kpi(fmt.int(h.subnets_delayed), "delayed", h.subnets_delayed ? "warn" : ""),
+      kpi(fmt.int(h.subnets_stale), "stale", h.subnets_stale ? "critical" : ""), kpi(label[h.data] || h.data, "overall", sev[h.data])),
+    el("div", { class: "scroll mt" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Subnet", "Latest block", "Last snapshot", "Usual interval", "Snapshots, last 24 h", "Status"].map((t, k) =>
+        el("th", { class: k ? "num" : "" }, t)))),
+      el("tbody", {}, (h.per_subnet || []).map((s) => el("tr", {},
+        el("td", {}, el("a", { href: "#/subnet/" + s.netuid }, "SN" + s.netuid), " ", el("span", { class: "muted" }, s.name || "")),
+        el("td", { class: "num" }, fmt.int(s.block)), el("td", { class: "num" }, fmt.ago(s.age_minutes)),
+        el("td", { class: "num" }, Math.round(s.interval_minutes) + " min"), el("td", { class: "num" }, fmt.pct(s.coverage_24h)),
+        el("td", { class: "num" }, tag(s.status, subSev[s.status]))))))),
+    el("p", { class: "small faint mt" }, "Machine-readable: ", el("a", { href: "/api/health" }, "/api/health"), "."));
+}
+
 // ---------------------------------------------------------------- accuracy
 function barChart(rows, { max = 1, fmtv = (v) => fmt.pct(v), color = "accent", label = "" } = {}) {
   const W = 520, rowH = 30, L = 64, R = 70, H = rows.length * rowH + 8;
@@ -863,6 +901,7 @@ function route() {
   if (parts[0] === "accuracy") return accuracy();
   if (parts[0] === "integrations") return integrations();
   if (parts[0] === "api") return apiRef();
+  if (parts[0] === "status") return statusPage();
   return home();
 }
 window.addEventListener("hashchange", route);
