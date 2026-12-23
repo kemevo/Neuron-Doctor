@@ -167,5 +167,101 @@ def simulate(
     console.print(f"wrote {steps} snapshots of netuid {sim.netuid} to {out}")
 
 
+def _print_report(report) -> None:
+    color = {"critical": "red", "warn": "yellow", "info": "cyan", "ok": "green"}[report.worst]
+    console.print(
+        f"[bold]netuid {report.netuid}[/bold] hotkey {report.hotkey} "
+        f"uid {report.uid} role {report.role} block {report.block}"
+    )
+    console.print(f"health score [{color}]{report.score}/100[/{color}]")
+    for f in report.findings:
+        c = {"critical": "red", "warn": "yellow", "info": "cyan"}[f.severity]
+        console.print(f"[{c}]{f.severity.upper():8}[/{c}] {f.code}: {f.title}")
+        console.print(f"          evidence: {json.dumps(f.evidence)}")
+        if f.suggestion:
+            console.print(f"          next step: {f.suggestion}")
+    if not report.findings:
+        console.print("[green]no problems found[/green]")
+
+
+@app.command("check")
+def check_cmd(
+    netuid: int = typer.Argument(...),
+    hotkey: str = typer.Argument(...),
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to use."),
+    block: int = typer.Option(None, help="Diagnose as of this block (default: latest)."),
+    role: str = typer.Option("auto", help="auto | miner | validator"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """Diagnose one hotkey from recorded data."""
+    from dataclasses import asdict
+
+    from .health import check
+    from .replay import HISTORY_WINDOW
+
+    with Store(db) as store:
+        snap = store.latest(netuid, at_or_before=block)
+        if snap is None:
+            console.print(f"[red]no data for netuid {netuid} in {db}[/red]")
+            raise typer.Exit(2)
+        history = list(store.iter_snapshots(netuid, snap.block - HISTORY_WINDOW, snap.block))
+    report = check(snap, hotkey, role=role, history=history)
+    if as_json:
+        out = asdict(report)
+        out["score"] = report.score
+        console.print_json(json.dumps(out, default=str))
+    else:
+        _print_report(report)
+
+
+@app.command("timeline")
+def timeline_cmd(
+    netuid: int = typer.Argument(...),
+    hotkey: str = typer.Argument(...),
+    db: Path = typer.Option("data/neuron-doctor.sqlite"),
+) -> None:
+    """Incident timeline for one hotkey."""
+    from datetime import UTC, datetime
+
+    from .timeline import build_timeline
+
+    with Store(db) as store:
+        snaps = list(store.iter_snapshots(netuid))
+    if not snaps:
+        console.print(f"[red]no data for netuid {netuid}[/red]")
+        raise typer.Exit(2)
+    for e in build_timeline(snaps, hotkey):
+        when = datetime.fromtimestamp(e.at, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        console.print(f"{when}  block {e.block:>9}  {e.kind:22} {json.dumps(e.detail)}")
+
+
+@app.command("replay")
+def replay_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to replay."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
+    hotkey: list[str] = typer.Option(None, help="Watch only these hotkeys."),
+    show_alerts: bool = typer.Option(False, help="Print every alert."),
+) -> None:
+    """Re-run the engine over recorded data and score its warnings."""
+    from .replay import replay
+
+    with Store(db) as store:
+        netuids = netuid or store.netuids()
+        results = []
+        for n in netuids:
+            snaps = list(store.iter_snapshots(n))
+            if not snaps:
+                continue
+            res = replay(snaps, hotkeys=set(hotkey) if hotkey else None)
+            results.append(res.summary())
+            if show_alerts:
+                for a in res.alerts:
+                    console.print(
+                        f"block {a.block} {a.kind:11} {a.severity:8} {a.code:22} "
+                        f"{a.hotkey[:10]} {a.title}"
+                    )
+    console.print_json(json.dumps(results))
+
+
 def main() -> None:  # pragma: no cover
     app()
