@@ -625,9 +625,9 @@ async function replay() {
   put(app,
     el("div", { class: "eyebrow" }, "Recorded on mainnet · subnet " + r.netuid),
     el("h1", { class: "page" }, "Watch a real eviction"),
-    el("p", { class: "lead" }, "A real miner on subnet " + r.netuid + ", until it was deregistered. Each frame is one of " +
-      frames.length + " snapshots of public chain data, about 20 minutes apart; the alerts are what the live alert engine " +
-      "sends when the same snapshots are fed through it."),
+    el("p", { class: "lead" }, "A real miner on subnet " + r.netuid + ", from two days before it was deregistered. Each of the " +
+      frames.length + " frames is a snapshot of public chain data, about 20 minutes apart, up to the first one without it; " +
+      "the alerts are what the live alert engine sends when the same snapshots are fed through it."),
     el("p", { class: "mono faint small" }, "hotkey " + r.hotkey),
     el("div", { class: "player" }, playBtn, seg, slider),
     el("div", { class: "row" }, el("span", { class: "muted small" }, "Jump to:"), jump(marks.problem, "First problem"),
