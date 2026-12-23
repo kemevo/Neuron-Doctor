@@ -9,8 +9,9 @@ dropped, with the on-chain evidence behind every cause it names. It records
 history so every diagnosis can be replayed and checked, and it warns on
 Telegram before a deregistration, not after.
 
-> Status: under active development for the 2026 Bittensor Global Hackathon
-> (Developer Tools & Infrastructure track). See the roadmap below.
+> Built for the 2026 Bittensor Global Hackathon (Developer Tools &
+> Infrastructure track). A collector has been running on mainnet since
+> 22 December 2026.
 
 ## What it does
 
@@ -25,6 +26,39 @@ Telegram before a deregistration, not after.
 | Replay mode over recorded data, with false-alarm measurement | ✅ |
 | Telegram alerts (state changes, daily report) | ✅ |
 | Prometheus `/metrics` and a Grafana dashboard | ✅ |
+
+## Measured on real chain data
+
+Replay runs the alert engine over recorded snapshots and checks every
+deregistration that happened: was a warning sent before it, how early, and how
+many warnings fired for hotkeys that were not evicted within 48 hours.
+Fourteen days of mainnet data (December 2026), 2-hour warning rule:
+
+| Subnet | Evictions | Warned before | Median lead | Unneeded warnings per hotkey-week |
+| --- | ---: | ---: | ---: | ---: |
+| 13 | 737 | 83% | 1.7 h | 0.71 |
+| 32 | 802 | 97% | 1.3 h | 0.47 |
+| 61 | 726 | 98% | 1.0 h | 0.11 |
+| 101 | 647 | 86% | 1.7 h | 0.35 |
+| 102 | 865 | 90% | 1.3 h | 0.00 |
+
+Targets were at least 80% warned and under one unneeded warning per hotkey per
+week. How the numbers are computed, and how other thresholds compare, is in
+[docs/accuracy.md](docs/accuracy.md).
+
+## Demo
+
+```bash
+pip install -e .
+neuron-doctor demo --dataset sn102-eviction.sqlite.gz
+```
+
+The dataset (from the `demo-data` release) holds two days of subnet 102,
+block by block, until one real miner was deregistered. The demo replays it:
+the alerts the engine sends, the incident timeline, the diagnosis at the first
+warning, and how long before the deregistration each warning came. The
+`demo-dataset` workflow rebuilds the file from public chain data, so anyone can
+check it was not made by hand.
 
 ## Principles
 
@@ -48,6 +82,7 @@ neuron-doctor check 13 <hotkey>      # diagnose a hotkey from recorded data
 neuron-doctor timeline 13 <hotkey>   # what happened to it, in order
 neuron-doctor replay                 # re-run the engine and score its warnings
 neuron-doctor rank-subnets           # subnets with the most registrations (evictions)
+neuron-doctor suggest-watch 13       # pick example hotkeys to watch on a subnet
 ```
 
 No network? `neuron-doctor simulate` writes a reproducible synthetic database.
@@ -74,7 +109,39 @@ On a full subnet, a new registration evicts the **non-immune neuron with the
 lowest emission** (ties: older registration block, then lower UID). A neuron is
 immune for `immunity_period` blocks after it registers. Neuron Doctor ranks
 every non-immune neuron by that rule to find a hotkey's place in line, and uses
-the subnet's recent registration rate to estimate how long that place lasts.
+the subnet's registration rate over the last three days to estimate how long
+that place lasts. The estimate is only as good as that rate: when registrations
+slow down, a neuron lasts longer than estimated.
+
+A warning opens when the hotkey is third in line or nearer, or expected to be
+evicted within 2 hours, on two readings in a row. It is critical within 1 hour
+or first in line, and a critical eviction warning goes out on the first reading.
+
+## Root cause analysis
+
+When a hotkey's emission drops, Neuron Doctor compares it with its own last 24
+hours and with the subnet median, and names the causes the chain data supports,
+each with its evidence and a confidence:
+
+| Cause | Evidence |
+| --- | --- |
+| The whole subnet dropped | subnet median fell by a similar share |
+| Validators stopped scoring the miner | fewer validators set weight on it than before, or none |
+| No axon on chain | the miner publishes no IP and port |
+| Outperformed | the subnet median held while this miner fell |
+| Validator not setting weights | blocks since the last weights exceed the activity cutoff |
+| Weights off consensus | low VTrust |
+| No validator permit | stake too low for a permit |
+| Re-registered | a new registration block resets history |
+| Lowest emission while not immune | the next registrations evict it |
+
+## Compared with explorers
+
+Explorers such as Taostats show the numbers: incentive, emission, validator
+performance and VTrust. Neuron Doctor starts from the same public data and adds
+what an operator acts on: the place in the eviction line and the time left,
+the likely cause with its evidence, a timeline of what changed, and a warning
+before the deregistration.
 
 ## Development
 
