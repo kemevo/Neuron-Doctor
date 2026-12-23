@@ -84,3 +84,14 @@ def test_watching_one_hotkey():
     codes = {a.code for a in res.alerts if a.kind == "open"}
     assert {"EVICTION_RISK", "AXON_NOT_SERVED", "NOT_REGISTERED"} <= codes
     assert res.warned == 1
+
+
+def test_deregistration_does_not_report_other_findings_as_resolved():
+    eng = AlertEngine()
+    eng.evaluate(report(["EVICTION_RISK", "AXON_NOT_SERVED"], 1), 0)
+    eng.evaluate(report(["EVICTION_RISK", "AXON_NOT_SERVED"], 2), 0)
+    gone = eng.evaluate(report(["NOT_REGISTERED"], 3, CRITICAL), 0)
+    assert [(a.kind, a.code) for a in gone] == [("open", "NOT_REGISTERED")]
+    later = eng.evaluate(report(["NOT_REGISTERED"], 4, CRITICAL), 0)
+    later += eng.evaluate(report(["NOT_REGISTERED"], 5, CRITICAL), 0)
+    assert later == []

@@ -122,6 +122,12 @@ class AlertEngine:
         for code in list(st.pending):
             if code not in present:
                 st.pending.pop(code)
+        if "NOT_REGISTERED" in present:
+            # The hotkey is gone: its other findings no longer apply, but they
+            # were not resolved either. Drop them without a "resolved" message.
+            for code in [c for c in st.open if c != "NOT_REGISTERED"]:
+                st.open.pop(code)
+                st.absent.pop(code, None)
         for code in list(st.open):
             if code in present:
                 continue
