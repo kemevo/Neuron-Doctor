@@ -576,7 +576,37 @@ def validator_xray(store: Store, netuid: int, hotkey: str, window_hours: float =
     x = xray(store, netuid, hotkey, window_blocks=int(window_hours * 3600 / BLOCK_SECONDS))
     head = store.latest(netuid)
     return {**asdict(x), "headline": x.headline(),
+            "subnet_concentration": subnet_concentration(store, head) if head else None,
             **({"data": _freshness(head, store)} if head is not None else {})}
+
+
+def subnet_concentration(store: Store, snap) -> dict[str, Any] | None:
+    """Median concentration over the subnet's miners that validators weight, now.
+
+    Many subnets are scored mostly by a few large validators, so one miner's
+    concentration means little without the subnet's usual level beside it.
+    """
+    from .xray import concentration
+
+    blocks = store.weight_blocks(snap.netuid, None, snap.block)
+    if not blocks:
+        return None
+    stake = {n.hotkey: float(n.total_stake_rao) for n in snap.neurons}
+    w = store.load_weights(snap.netuid, blocks[-1])
+    support: dict[int, list[float]] = {}
+    for vhk, (_u, row) in w.items():
+        st = stake.get(vhk, 0.0)
+        for uid, x in row.items():
+            if x > 0 and st > 0:
+                support.setdefault(uid, []).append(x * st)
+    miners = {n.uid for n in snap.neurons if not n.validator_permit}
+    cs = [concentration(v) for uid, v in support.items() if uid in miners]
+    if not cs:
+        return None
+    return {"miners": len(cs),
+            "median_effective": round(statistics.median(c["effective"] for c in cs), 2),
+            "median_top1": round(statistics.median(c["top1"] for c in cs), 4),
+            "weights_block": blocks[-1]}
 
 
 def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[str, Any]:

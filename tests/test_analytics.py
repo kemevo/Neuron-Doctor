@@ -131,3 +131,11 @@ def test_timeline_marks_stretches_without_snapshots(tmp_path):
     gaps = [e for e in t["events"] if e["kind"] == "no_data"]
     assert len(gaps) == 1 and gaps[0]["detail"]["hours"] > 4
     assert [e["block"] for e in t["events"]] == sorted(e["block"] for e in t["events"])
+
+
+def test_xray_gives_the_subnet_usual_concentration(client):
+    c, sim, snap, _ = client
+    miner = next(n for n in snap.neurons if not n.validator_permit)
+    x = c.get(f"/api/xray/{sim.netuid}/{miner.hotkey}").json()
+    sc = x["subnet_concentration"]
+    assert sc["miners"] > 0 and sc["median_effective"] >= 1

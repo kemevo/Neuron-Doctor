@@ -581,6 +581,11 @@ function concentrationBlock(x) {
       el("tbody", {}, row("Validators supporting it", "validators", num), row("Effective validators", "effective", num),
         row("Largest validator's share", "top1", pct), row("Top 3 share", "top3", pct), row("Top 5 share", "top5", pct),
         row("HHI", "hhi", num)))),
+    x.subnet_concentration ? el("p", { class: "small" }, "On this subnet the median miner has " + x.subnet_concentration.median_effective +
+      " effective validators and " + fmt.pct(x.subnet_concentration.median_top1) + " of its support from the largest one (" +
+      x.subnet_concentration.miners + " miners)." + (has(n.effective) && n.effective < 0.7 * x.subnet_concentration.median_effective ?
+      " This miner depends on fewer validators than most." : has(n.effective) && n.effective > 1.3 * x.subnet_concentration.median_effective ?
+      " This miner's support is spread wider than most." : has(n.effective) ? " This miner is close to the usual level here." : "")) : null,
     el("p", { class: "small faint" }, "A statistical dependency, not a sign of anything wrong: many miners are scored mostly by the largest validators. " +
       "How validator weight turns into emission depends on the subnet's consensus, so this does not predict emission by itself."));
 }
