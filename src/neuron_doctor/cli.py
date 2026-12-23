@@ -550,5 +550,28 @@ def demo_cmd(
         console.print_json(json.dumps(replay(store.iter_snapshots(netuid)).summary()))
 
 
+@app.command("audit-evictions")
+def audit_evictions(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all."),
+    details: bool = typer.Option(False, help="Print every immune deregistration."),
+) -> None:
+    """Compare each recorded deregistration with the tool's eviction model."""
+    from .audit import audit
+
+    out = []
+    with Store(db) as store:
+        for n in netuid or store.netuids():
+            if not store.blocks(n):
+                continue
+            res = audit(store.iter_snapshots(n))
+            out.append(res.summary())
+            if details:
+                for c in res.checks:
+                    if c.category != "not_immune":
+                        console.print(json.dumps(c.__dict__))
+    console.print_json(json.dumps(out))
+
+
 def main() -> None:  # pragma: no cover
     app()

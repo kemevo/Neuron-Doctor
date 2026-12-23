@@ -80,3 +80,18 @@ def test_all_immune_subnet_still_has_an_eviction_order():
     protected = owner_immune_uids(snap)
     assert len(order) == len([n for n in snap.neurons if n.uid not in protected])
     assert order[0].emission_rao == min(n.emission_rao for n in order)
+
+
+def test_audit_finds_the_simulated_evictions_at_the_front_of_the_line(tmp_path):
+    from neuron_doctor.audit import audit
+    from neuron_doctor.fake import SimulatedSubnet
+
+    sim = SimulatedSubnet(seed=4, registrations_every=300)
+    snaps = []
+    for _ in range(60):
+        snaps.append(sim.snapshot())
+        sim.advance(100)
+    res = audit(snaps)
+    s = res.summary()
+    assert s["deregistrations"] > 0
+    assert s["rank_when_last_seen_not_immune"].get("1", 0) >= s["by_category"]["not_immune"] - 1
