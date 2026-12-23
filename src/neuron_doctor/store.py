@@ -96,6 +96,8 @@ _NEURON_PLACEHOLDERS = ", ".join("?" for _ in _NEURON_COLUMNS)
 
 
 class Store:
+    CACHE_SIZE = 256  # decoded snapshots kept in memory (they never change once saved)
+
     def __init__(self, path: str | Path):
         self.path = str(path)
         if self.path != ":memory:":
@@ -111,6 +113,7 @@ class Store:
             (str(SCHEMA_VERSION),),
         )
         self._conn.commit()
+        self._cache: dict[tuple[int, int], SubnetSnapshot] = {}
 
     def close(self) -> None:
         self._conn.close()
@@ -191,12 +194,57 @@ class Store:
         return [r[0] for r in self._conn.execute(sql, args)]
 
     def load(self, netuid: int, block: int) -> SubnetSnapshot | None:
+        key = (netuid, block)
+        if key in self._cache:
+            return self._cache[key]
         row = self._conn.execute(
             "SELECT id, meta_json FROM snapshots WHERE netuid = ? AND block = ?", (netuid, block)
         ).fetchone()
         if row is None:
             return None
-        return self._build(row["id"], row["meta_json"])
+        snap = self._build(row["id"], row["meta_json"])
+        if len(self._cache) >= self.CACHE_SIZE:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[key] = snap
+        return snap
+
+    def sample(
+        self, netuid: int, start: int, end: int, step_blocks: int, *, last: int = 2
+    ) -> list[SubnetSnapshot]:
+        """About one snapshot per ``step_blocks`` in [start, end], plus the newest ``last``.
+
+        Enough history for baselines without decoding every snapshot.
+        """
+        blocks = self.blocks(netuid, start, end)
+        picked, next_at = [], None
+        for b in blocks:
+            if next_at is None or b >= next_at:
+                picked.append(b)
+                next_at = b + step_blocks
+        picked = sorted(set(picked) | set(blocks[-last:]))
+        return [s for s in (self.load(netuid, b) for b in picked) if s is not None]
+
+    def registrations_per_day(self, netuid: int, head: int, window_days: float = 3.0) -> float:
+        """Same measure as ``risk.registrations_per_day``, computed in SQL."""
+        bpd = 7200
+        window = int(window_days * bpd)
+        first = self._conn.execute(
+            "SELECT MIN(block) FROM snapshots WHERE netuid = ? AND block >= ? AND block <= ?",
+            (netuid, head - window, head),
+        ).fetchone()[0]
+        if first is None:
+            return 0.0
+        start = max(head - window, first)
+        if start >= head:
+            start = head - window
+        n = self._conn.execute(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT n.uid, n.block_at_registration "
+            "FROM neurons n JOIN snapshots s ON s.id = n.snapshot_id "
+            "WHERE s.netuid = ? AND s.block >= ? AND s.block <= ? "
+            "AND n.block_at_registration > ? AND n.block_at_registration <= ?)",
+            (netuid, start, head, start, head),
+        ).fetchone()[0]
+        return n * bpd / (head - start)
 
     def latest(self, netuid: int, at_or_before: int | None = None) -> SubnetSnapshot | None:
         sql = "SELECT id, meta_json FROM snapshots WHERE netuid = ?"

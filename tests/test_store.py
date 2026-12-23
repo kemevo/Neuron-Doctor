@@ -53,3 +53,20 @@ def test_in_memory_store_works():
     with Store(":memory:") as store:
         assert store.netuids() == []
         assert store.latest(1) is None
+
+
+def test_sql_registration_rate_matches_python(tmp_path):
+    from neuron_doctor.risk import registrations_per_day
+
+    sim = SimulatedSubnet(registrations_every=300)
+    snaps = []
+    with Store(tmp_path / "db.sqlite") as store:
+        for _ in range(80):
+            snap = sim.snapshot()
+            store.save(snap)
+            snaps.append(snap)
+            sim.advance(100)
+        head = snaps[-1].block
+        assert abs(store.registrations_per_day(99, head) - registrations_per_day(snaps)) < 1e-9
+        sampled = store.sample(99, snaps[0].block, head, 600)
+        assert sampled[-1].block == head and len(sampled) < len(snaps) / 4

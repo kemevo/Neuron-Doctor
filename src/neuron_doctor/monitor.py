@@ -16,12 +16,13 @@ from .health import check
 from .models import BLOCK_SECONDS
 from .notify import Notifier
 from .rca import diagnose
-from .risk import eviction_order, registrations_per_day
+from .risk import eviction_order
 from .store import Store
 
 log = logging.getLogger(__name__)
 
-HISTORY_BLOCKS = 3 * 7200
+HISTORY_BLOCKS = 2 * 7200  # baseline window for root causes
+SAMPLE_BLOCKS = 600  # one snapshot per ~2 h is enough for a baseline
 PRIME_SNAPSHOTS = 6
 DAILY_SECONDS = 86400
 
@@ -102,9 +103,9 @@ class Monitor:
         if snap is None:
             return []
         self._last_block[netuid] = block
-        history = list(self.store.iter_snapshots(netuid, block - HISTORY_BLOCKS, block))
+        history = self.store.sample(netuid, block - HISTORY_BLOCKS, block, SAMPLE_BLOCKS)
         order = eviction_order(snap)
-        rate = registrations_per_day(history)
+        rate = self.store.registrations_per_day(netuid, block)
         suppressed = subnet_wide_problems(snap)
         alerts: list[tuple[Alert, WatchTarget | None]] = [
             (a, None) for a in self.engine.subnet_notice(snap, snap.collected_at)
@@ -136,7 +137,7 @@ class Monitor:
                 lines.append(f"{t.name}: no data yet")
                 continue
             start = snap.block - int(DAILY_SECONDS / BLOCK_SECONDS) * 2
-            history = list(self.store.iter_snapshots(t.netuid, start, snap.block))
+            history = self.store.sample(t.netuid, start, snap.block, SAMPLE_BLOCKS)
             d = diagnose(snap, t.hotkey, history, role=t.role)
             rank = d.health.metrics.get("eviction_rank")
             lines.append(

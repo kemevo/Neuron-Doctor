@@ -13,10 +13,11 @@ from .config import WatchTarget
 from .health import check
 from .models import BLOCK_SECONDS
 from .rca import diagnose
-from .risk import eviction_order, immunity_left, registrations_per_day
+from .risk import eviction_order, immunity_left
 from .store import Store
 
-HISTORY_BLOCKS = 3 * 7200
+HISTORY_BLOCKS = 2 * 7200  # baseline window for root causes
+SAMPLE_BLOCKS = 600  # one snapshot per ~2 h is enough for a baseline
 RAO = 1e9
 LINE_LENGTH = 10  # neurons listed in the "next to be evicted" table per subnet
 IMMUNITY_SOON_BLOCKS = 7200
@@ -79,11 +80,11 @@ class MetricsExporter:
             snap = self.store.latest(netuid)
             if snap is None:
                 continue
-            history = list(
-                self.store.iter_snapshots(netuid, snap.block - HISTORY_BLOCKS, snap.block)
+            history = self.store.sample(
+                netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS
             )
             order = eviction_order(snap)
-            rate = registrations_per_day(history)
+            rate = self.store.registrations_per_day(netuid, snap.block)
             miners = [n.incentive for n in snap.neurons if not n.validator_permit]
             self.regs.labels(netuid).set(rate)
             self.median.labels(netuid).set(statistics.median(miners) if miners else 0)
