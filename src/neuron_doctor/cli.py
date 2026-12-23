@@ -284,5 +284,47 @@ def replay_cmd(
     console.print_json(json.dumps(results))
 
 
+@app.command("telegram-setup")
+def telegram_setup(
+    config: Path = typer.Option("config.yaml", "--config", "-c"),
+    test: bool = typer.Option(False, help="Also send a test message to the configured chat."),
+) -> None:
+    """Show chat ids that have messaged your bot, and optionally send a test message."""
+    import httpx
+
+    cfg = _config(config)
+    token = cfg.telegram.token()
+    if not token:
+        console.print(f"[red]set {cfg.telegram.token_env} first (in .env)[/red]")
+        raise typer.Exit(2)
+    try:
+        resp = httpx.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=10)
+    except httpx.HTTPError as exc:
+        console.print(f"[red]could not reach Telegram: {type(exc).__name__}[/red]")
+        raise typer.Exit(1) from exc
+    if resp.status_code != 200:
+        console.print(f"[red]Telegram answered HTTP {resp.status_code} (check the token)[/red]")
+        raise typer.Exit(1)
+    chats = {}
+    for upd in resp.json().get("result", []):
+        msg = upd.get("message") or upd.get("channel_post") or {}
+        chat = msg.get("chat") or {}
+        if "id" in chat:
+            chats[chat["id"]] = chat.get("username") or chat.get("title") or chat.get("type")
+    if not chats:
+        console.print("no chats yet: send any message to the bot, then run this again")
+    for cid, name in chats.items():
+        console.print(f"chat id {cid}  ({name})")
+    if test:
+        from .notify import TelegramNotifier
+
+        chat_id = cfg.telegram.chat_id()
+        if not chat_id:
+            console.print(f"[red]set {cfg.telegram.chat_id_env} to send a test[/red]")
+            raise typer.Exit(2)
+        ok = TelegramNotifier(token, chat_id).send("✅ Neuron Doctor is connected.")
+        console.print("test message sent" if ok else "[red]test message failed[/red]")
+
+
 def main() -> None:  # pragma: no cover
     app()
