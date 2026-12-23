@@ -59,3 +59,9 @@ svg.chart text { fill: var(--muted); font-size: 11px; }
 .notice { background: var(--chip); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
 .err { color: var(--bad); }
 pre { background: var(--chip); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+.wide { grid-column: 1 / -1; }
+.gap-right { margin-right: 10px; }
+.grow { flex: 1; margin: 0; }
+.mt { margin-top: 24px; } .mt0 { margin-top: 0; } .mt8 { margin-top: 8px; }
+.num-input { width: 110px; padding: 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--fg); font: inherit; }

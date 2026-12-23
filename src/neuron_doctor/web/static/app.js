@@ -76,7 +76,7 @@ async function home() {
     }
     stats.append(stat(subs.length, "subnets recorded"),
       stat(fmt.ago(Math.min(...subs.map((s) => s.age_minutes))), "latest snapshot"));
-    stats.append(el("p", { class: "small muted", style: "grid-column: 1 / -1" },
+    stats.append(el("p", { class: "small muted wide" },
       "Supported subnets: " + subs.map((s) => s.netuid + (s.name ? " " + s.name : "")).join(", ") +
       ". A hotkey on another subnet is not recorded yet."));
   } catch (e) { stats.append(el("p", { class: "err" }, e.message)); }
@@ -117,7 +117,7 @@ async function check(hotkey, netuidWanted) {
   if (found.length > 1) {
     head.append(el("p", { class: "small" }, "Also on: ",
       found.filter((f) => f !== pick).map((f) =>
-        el("a", { href: "#/check/" + hotkey + "/" + f.netuid, style: "margin-right:10px" }, "subnet " + f.netuid))));
+        el("a", { href: "#/check/" + hotkey + "/" + f.netuid, class: "gap-right" }, "subnet " + f.netuid))));
   }
   app.replaceChildren(head, tabs, body);
   show(current);
@@ -133,7 +133,7 @@ async function diagView(netuid, hotkey) {
     el("div", { class: "row" },
       el("div", { class: "card" }, el("div", { class: "score " + color }, d.score),
         el("span", { class: "small muted" }, "health score / 100")),
-      el("div", { class: "stats", style: "flex:1;margin:0" },
+      el("div", { class: "stats grow" },
         stat(m.eviction_rank ? m.eviction_rank + " / " + m.eviction_candidates : "immune",
           "place in the eviction line"),
         stat(m.eviction_eta_hours ? "about " + fmt.n(m.eviction_eta_hours) + " h" : "-",
@@ -175,13 +175,13 @@ async function diagView(netuid, hotkey) {
 // Personal baseline: kept in this browser only, compared with the next check.
 function baselineBox(netuid, hotkey, d) {
   const key = "nd-baseline:" + netuid + ":" + hotkey;
-  const box = el("div", { class: "card", style: "margin-top:24px" });
+  const box = el("div", { class: "card mt" });
   const now = { at: Date.now(), score: d.score, rank: d.metrics.eviction_rank,
     emission: d.metrics.emission_rao, incentive: d.metrics.incentive,
     block: d.data.block };
   const render = () => {
     const saved = JSON.parse(localStorage.getItem(key) || "null");
-    box.replaceChildren(el("h3", { style: "margin-top:0" }, "Personal baseline"));
+    box.replaceChildren(el("h3", { class: "mt0" }, "Personal baseline"));
     if (!saved) {
       box.append(el("p", { class: "small muted" }, "Save this check before you change the miner, then come back to see what moved. It stays in this browser."));
     } else {
@@ -194,7 +194,7 @@ function baselineBox(netuid, hotkey, d) {
             el("td", { class: "num" }, b === null || b === undefined ? "-" : +Number(b).toFixed(4))))),
         el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare with the subnet median above."));
     }
-    box.append(el("div", { class: "row", style: "margin-top:8px" },
+    box.append(el("div", { class: "row mt8" },
       el("button", { class: "ghost", onclick: () => { localStorage.setItem(key, JSON.stringify(now)); render(); } },
         saved ? "Replace baseline" : "Save baseline"),
       saved ? el("button", { class: "ghost", onclick: () => { localStorage.removeItem(key); render(); } }, "Forget it") : null));
@@ -229,7 +229,7 @@ async function xrayView(netuid, hotkey) {
 async function simView(netuid, hotkey) {
   const wrap = el("div", {});
   const input = el("input", { type: "number", value: "15", min: "-99", max: "1000", step: "1",
-    style: "width:110px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)" });
+    class: "num-input" });
   const out = el("div", {});
   const run = async () => {
     out.replaceChildren(el("p", { class: "muted" }, "Simulating..."));
@@ -285,7 +285,7 @@ async function replay() {
   const draw = () => {
     const i = +slider.value, f = frames[i];
     const sent = alertAt(f);
-    panel.replaceChildren(
+    panel.replaceChildren(...[
       el("p", { class: "small muted" }, fmt.time(f.at) + " · block " + f.block + " · snapshot " + (i + 1) + " of " + frames.length),
       el("div", { class: "stats" },
         stat(f.registered ? f.score : "gone", f.registered ? "health score" : "deregistered"),
@@ -300,7 +300,7 @@ async function replay() {
         "Deregistered. Neuron Doctor's eviction warning came " + r.summary.warning_lead_hours[0] + "-" + r.summary.warning_lead_hours[1] +
         " h before, and the first problem (" + (r.summary.first_problem || "").replace(/_/g, " ").toLowerCase() + ") was flagged " +
         r.summary.first_problem_lead_hours + " h before.") : null,
-    );
+    ].filter(Boolean));
     chart.replaceChildren(rankChart(frames, i, r.alerts));
   };
   slider.addEventListener("input", draw);
