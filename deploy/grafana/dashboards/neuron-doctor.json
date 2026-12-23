@@ -71,8 +71,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "text",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -83,7 +87,8 @@
                 "value": 85
               }
             ]
-          }
+          },
+          "noValue": "no watched hotkeys yet"
         },
         "overrides": []
       },
@@ -93,7 +98,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "area"
       }
     },
@@ -128,12 +133,16 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "text",
                 "value": null
               },
               {
+                "color": "green",
+                "value": -1
+              },
+              {
                 "color": "red",
-                "value": 0
+                "value": 1
               },
               {
                 "color": "orange",
@@ -141,10 +150,22 @@
               },
               {
                 "color": "green",
-                "value": 6
+                "value": 4
               }
             ]
-          }
+          },
+          "noValue": "no watched hotkeys yet",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "immune",
+                  "color": "green"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -154,7 +175,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background"
+        "colorMode": "value"
       }
     },
     {
@@ -186,7 +207,8 @@
         "defaults": {
           "unit": "none",
           "min": 0,
-          "max": 100
+          "max": 100,
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
         },
         "overrides": []
       },
@@ -227,7 +249,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
         },
         "overrides": []
       },
@@ -318,7 +341,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
         },
         "overrides": []
       },
@@ -359,7 +383,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
         },
         "overrides": []
       },
@@ -400,7 +425,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
         },
         "overrides": []
       },

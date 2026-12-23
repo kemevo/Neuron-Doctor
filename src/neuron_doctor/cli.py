@@ -340,5 +340,23 @@ def telegram_setup(
         console.print("test message sent" if ok else "[red]test message failed[/red]")
 
 
+@app.command("export-openmetrics")
+def export_openmetrics(
+    out: Path = typer.Option(..., help="File to write (OpenMetrics text)."),
+    config: Path = typer.Option("config.yaml", "--config", "-c"),
+    db: Path = typer.Option(None, help="Database (default: db_path from the config)."),
+    until: float = typer.Option(None, help="Only snapshots before this unix time."),
+) -> None:
+    """Write recorded history as OpenMetrics for promtool (Prometheus backfill)."""
+    from .history_export import collect_samples, write_openmetrics
+
+    cfg = _config(config)
+    with Store(db or cfg.db_path) as store:
+        samples = collect_samples(store, store.netuids(), cfg.watch, until=until)
+    with out.open("w", encoding="utf-8") as fh:
+        n = write_openmetrics(samples, fh)
+    console.print(f"wrote {n} samples to {out}")
+
+
 def main() -> None:  # pragma: no cover
     app()
