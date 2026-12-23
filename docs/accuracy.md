@@ -15,8 +15,9 @@ mainnet data.
    subnet.
 3. A **deregistration** is a UID whose hotkey changed between two snapshots.
 4. A deregistration is **scored** when the hotkey was seen in at least two
-   snapshots and was past its immunity when last seen. The others are counted
-   and reported as excluded, with the reason.
+   snapshots and was past its immunity when last seen, or its immunity ran out
+   before the next snapshot. The others are counted and reported as excluded,
+   with the reason.
 5. **Warned before** (recall) counts scored deregistrations that had an open
    eviction warning within the 48 hours before. **Lead** runs from the first
    such warning to when the hotkey went, which lies between the last snapshot
@@ -51,15 +52,41 @@ Reproduce:
 neuron-doctor replay --netuid 13 --warn-hours 2 --critical-hours 1
 ```
 
+## The 528 "immune" evictions
+
+The first published table left out 528 of 4,364 deregistrations (12%) because
+the hotkey was still immune, by the tool's reckoning, when last seen. The
+`audit-evictions` command classified each one from the recorded snapshots:
+
+| Case | Count |
+| --- | ---: |
+| Immunity ran out between the last snapshot and the next | 521 |
+| Still immune beyond the next snapshot (all on subnet 61) | 7 |
+
+So the chain's rule held: these neurons were evicted within minutes of their
+immunity ending, because a fresh neuron with little emission is at the front
+of the line the moment it becomes eligible. Their share was largest on subnet
+101 (228 of 887). The tool now raises EVICTION_RISK before immunity ends when
+the neuron would then be within the warned places, and replay scores these
+evictions too. Recall on them: 99.6%. Recall on the others, by the old
+definition: 91.5%, up from 91.1% (the new warning also fires earlier for some
+of them). Unneeded warnings rose slightly, from 0.46–0.70 to 0.50–0.75 per
+hotkey-week on the busiest subnets.
+
+The audit also checked the eviction key. Ranked by emission, the evicted
+neuron was first in line in 70% of the 3,836 evictions past immunity and within
+the first three in 89%; ranked by the metagraph's `pruning_score` field, it
+was rarely in the first ten. Emission is the right
+key. On subnet 13, 127 of 752 evictions came from beyond tenth place: emissions
+there are within a fraction of a percent of each other, so the order shuffles
+every epoch and a place in line is a weak guide.
+
 ## Known limits
 
-- 528 of 4,364 observed deregistrations (12%) were of hotkeys still immune
-  by the tool's reckoning when last seen, mostly on subnets 101 and 61. They
-  are excluded from recall because the rule as implemented cannot warn about
-  them. Either the chain evicts immune neurons more often than the documented
-  all-immune case, or immunity is counted differently on those subnets; this
-  is being investigated.
-
+- When emissions on a subnet are nearly equal, the place in line changes
+  every epoch; the warning then relies more on the time estimate.
+- 7 evictions of neurons still immune beyond the next snapshot (subnet 61)
+  are not explained by the documented rule.
 - The time estimate uses the last three days' registration rate; when
   registrations slow down, a neuron lasts longer than estimated.
 - A neuron can go from safe to evicted between two snapshots when many

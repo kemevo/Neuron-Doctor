@@ -39,19 +39,26 @@ Fourteen days of mainnet data (December 2026), 2-hour warning rule:
 
 | Subnet | Observed | Scored | Warned before (recall) | Median lead | Unneeded warnings per hotkey-week |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 13 | 862 | 751 | 84% | 1.3–1.7 h | 0.70 |
-| 32 | 878 | 816 | 97% | 1.0–1.3 h | 0.46 |
-| 61 | 862 | 732 | 98% | 0.7–1.0 h | 0.11 |
-| 101 | 885 | 656 | 86% | 1.3–1.7 h | 0.35 |
+| 13 | 863 | 861 | 87% | 1.3–1.7 h | 0.75 |
+| 32 | 880 | 879 | 98% | 2.0–2.3 h | 0.50 |
+| 61 | 863 | 856 | 99% | 1.7–2.0 h | 0.20 |
+| 101 | 887 | 886 | 90% | 2.0–2.3 h | 0.50 |
 | 102 | 877 | 877 | 90% | 1.0–1.3 h | 0.00 |
-| **All** | **4,364** | **3,832** | **91%** | | |
+| **All** | **4,370** | **4,359** | **92%** | | |
 
-**Scored** leaves out 532 deregistrations that no warning could have
-preceded by the rule the tool applies: 528 were still immune by its reckoning
-when last seen, 4 were seen in only one snapshot. Recall is measured on the
-scored ones. **Lead** is a range because snapshots are 20 minutes apart: from
-the first warning to the last snapshot that still had the hotkey, and to the
-first one without it.
+**Scored** leaves out 11 deregistrations: 7 of neurons immune beyond the next
+snapshot and 4 seen in only one snapshot. Recall is measured on the scored
+ones. **Lead** is a range because snapshots are 20 minutes apart: from the
+first warning to the last snapshot that still had the hotkey, and to the first
+one without it.
+
+**What the audit found.** An earlier version left 528 deregistrations out as
+"still immune". `neuron-doctor audit-evictions` showed that 521 of them were
+neurons whose immunity ran out between two snapshots and which were evicted
+within minutes, at the front of the line. Neuron Doctor now warns before
+immunity ends when a neuron would then be near the front, and it caught 99.6%
+of those 521 in replay. Only 7 evictions of still-immune neurons remain, all on
+subnet 61.
 
 Targets were at least 80% warned and under one unneeded warning per hotkey per
 week. How the numbers are computed, and how other thresholds compare, is in
