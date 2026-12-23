@@ -80,13 +80,15 @@ def _plain(value: Any) -> Any:
 
 
 def _u16_fraction(value: Any) -> float | None:
-    if value is None:
+    """Chain u16 integers become 0..1 fractions; floats are taken as fractions already."""
+    if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, int):
+        return value / U16_MAX
     try:
-        v = float(value)
+        return float(value)
     except (TypeError, ValueError):
         return None
-    return v / U16_MAX if v > 1.0 else v
 
 
 class BittensorSource:
