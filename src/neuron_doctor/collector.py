@@ -99,11 +99,20 @@ class Collector:
                 self._sleep(step)
                 remaining -= step
 
-    def backfill(self, netuid: int, days: float, step_blocks: int | None = None) -> int:
+    def backfill(
+        self,
+        netuid: int,
+        days: float,
+        step_blocks: int | None = None,
+        *,
+        retries: int = 3,
+        retry_wait_s: float = 10.0,
+    ) -> int:
         """Read past snapshots from an archive node. Returns how many were saved.
 
-        Stops at the first block the node cannot serve (state pruned, or no
-        archive endpoint configured), keeping whatever it already saved.
+        Each block is retried ``retries`` times; the walk stops at the first
+        block the node still cannot serve (state pruned, or no archive
+        endpoint), keeping whatever it already saved.
         """
         step = step_blocks or self.interval_blocks
         head = self.source.current_block()
@@ -117,10 +126,19 @@ class Collector:
                 break
             if block in have:
                 continue
-            try:
-                snap = self.source.snapshot(netuid, block, with_weights=self.with_weights)
-            except ChainError as exc:
-                log.warning("backfill netuid %s stopped at block %s: %s", netuid, block, exc)
+            snap = None
+            for attempt in range(retries + 1):
+                try:
+                    snap = self.source.snapshot(netuid, block, with_weights=self.with_weights)
+                    break
+                except ChainError as exc:
+                    if attempt == retries:
+                        log.warning(
+                            "backfill netuid %s stopped at block %s: %s", netuid, block, exc
+                        )
+                    else:
+                        self._sleep(retry_wait_s)
+            if snap is None:
                 break
             snap.source = "backfill"
             snap.collected_at = now - (head - snap.block) * BLOCK_SECONDS

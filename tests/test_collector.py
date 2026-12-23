@@ -62,7 +62,7 @@ def test_run_sleeps_between_cycles_and_stops(tmp_path):
 def test_backfill_stops_when_node_has_no_history(tmp_path):
     chain = FakeChain([SimulatedSubnet(netuid=1)])
     store, col = _collector(tmp_path, chain, [1])
-    assert col.backfill(1, days=1) == 0  # the fake has no archive: stops cleanly
+    assert col.backfill(1, days=1, retry_wait_s=0) == 0  # no archive in the fake: stops
     assert store.stats()["snapshots"] == 0
 
 
@@ -71,3 +71,29 @@ def test_no_netuids_is_an_error(tmp_path):
 
     with pytest.raises(ValueError):
         Collector(FakeChain([]), Store(":memory:"), [])
+
+
+def test_backfill_retries_transient_errors(tmp_path):
+    from neuron_doctor.chain import ChainError
+
+    sim = SimulatedSubnet(netuid=1)
+
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def current_block(self):
+            return sim.block
+
+        def snapshot(self, netuid, block=None, *, with_weights=True):
+            self.calls += 1
+            if self.calls % 2 == 1:
+                raise ChainError("timeout")
+            snap = sim.snapshot()
+            snap.block = block
+            return snap
+
+    store = Store(tmp_path / "db.sqlite")
+    col = Collector(Flaky(), store, [1], interval_blocks=1000, sleep=lambda s: None)
+    saved = col.backfill(1, days=0.5)
+    assert saved == len(range(sim.block - 1000, sim.block - 3600, -1000))
