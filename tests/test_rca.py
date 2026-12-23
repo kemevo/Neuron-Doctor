@@ -1,0 +1,53 @@
+from neuron_doctor.fake import SimulatedSubnet
+from neuron_doctor.rca import diagnose
+
+
+def _run(sim, steps, every=100):
+    snaps = []
+    for _ in range(steps):
+        snaps.append(sim.snapshot())
+        sim.advance(every)
+    return snaps
+
+
+def test_dark_miner_root_cause_is_validators_and_axon():
+    # slow churn so the miner survives long enough to be diagnosed
+    sim = SimulatedSubnet(registrations_every=100_000, immunity_period=700, decay_blocks=600)
+    hk = sim.hotkey_of(15)
+    history = _run(sim, 30)  # ~25 h of healthy data
+    sim.make_dark(15, sim.block)
+    history += _run(sim, 10)
+    d = diagnose(sim.snapshot(), hk, history)
+    codes = [c.code for c in d.causes]
+    assert "VALIDATORS_NOT_WEIGHTING" in codes and "AXON_NOT_SERVED" in codes
+    vw = next(c for c in d.causes if c.code == "VALIDATORS_NOT_WEIGHTING")
+    assert vw.confidence in {"high", "medium"} and vw.evidence
+    assert all(c.evidence for c in d.causes)  # no cause without evidence
+    assert d.own_change_pct is not None and d.own_change_pct < -90
+    assert "SUBNET_WIDE_DROP" not in codes
+
+
+def test_healthy_miner_has_no_causes():
+    sim = SimulatedSubnet(registrations_every=100_000, seed=11)
+    sim.set_quality(20, 5.0)
+    history = _run(sim, 30)
+    d = diagnose(sim.snapshot(), sim.hotkey_of(20), history)
+    assert d.causes == []
+    assert d.health.score == 100
+
+
+def test_stale_validator_cause():
+    sim = SimulatedSubnet(registrations_every=100_000)
+    hk = sim.hotkey_of(2)
+    history = _run(sim, 30)
+    sim.make_stale(2, sim.block)
+    history += _run(sim, 35)
+    d = diagnose(sim.snapshot(), hk, history)
+    assert d.role == "validator"
+    assert "VALIDATOR_NOT_SETTING_WEIGHTS" in [c.code for c in d.causes]
+
+
+def test_unregistered_hotkey_has_no_causes_but_health_says_why():
+    sim = SimulatedSubnet()
+    d = diagnose(sim.snapshot(), "5" + "z" * 47, [])
+    assert d.causes == [] and d.health.findings[0].code == "NOT_REGISTERED"

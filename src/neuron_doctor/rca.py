@@ -1,0 +1,263 @@
+"""Evidence-based root cause analysis.
+
+Answers "why did this hotkey's earnings change?" by comparing the current
+snapshot with the hotkey's own recent past and with the subnet as a whole.
+Each cause lists the evidence it rests on; a cause with no evidence is never
+reported, and confidence is simply how many independent pieces agree
+(1 = low, 2 = medium, 3+ = high). The tool cannot see the operator's server,
+so it names only what the chain shows ("no validator weights"), never what it
+cannot ("your process crashed").
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .health import HealthReport, check, infer_role
+from .models import BLOCK_SECONDS, SubnetSnapshot
+from .risk import eviction_order, registrations_per_day
+
+BASELINE_HOURS = 24.0
+CHANGE_WINDOW_HOURS = 24.0
+SUBNET_WIDE_RATIO = 0.5  # the subnet fell at least half as much as you: subnet-wide
+
+
+@dataclass
+class Evidence:
+    what: str
+    block: int
+    value: Any
+    reference: Any = None
+
+
+@dataclass
+class Cause:
+    code: str
+    title: str
+    explanation: str
+    fix: str
+    evidence: list[Evidence] = field(default_factory=list)
+
+    @property
+    def confidence(self) -> str:
+        n = len(self.evidence)
+        return "high" if n >= 3 else "medium" if n == 2 else "low"
+
+
+@dataclass
+class Diagnosis:
+    netuid: int
+    hotkey: str
+    block: int
+    role: str
+    health: HealthReport
+    own_change_pct: float | None
+    subnet_change_pct: float | None
+    causes: list[Cause]
+    change_hours: float | None = None
+
+    @property
+    def headline(self) -> str:
+        parts = [f"health {self.health.score}/100"]
+        span = f"{self.change_hours:.0f}h" if self.change_hours else "24h"
+        if self.own_change_pct is not None:
+            parts.append(f"your emission {self.own_change_pct:+.0f}% in {span}")
+        if self.subnet_change_pct is not None:
+            parts.append(f"subnet median {self.subnet_change_pct:+.0f}%")
+        return ", ".join(parts)
+
+
+def _blocks(hours: float) -> int:
+    return int(hours * 3600 / BLOCK_SECONDS)
+
+
+def _pct(now: float, before: float) -> float | None:
+    if before <= 0:
+        return None
+    return (now - before) / before * 100.0
+
+
+def _window(history: Sequence[SubnetSnapshot], start: int, end: int) -> list[SubnetSnapshot]:
+    return [s for s in history if start <= s.block <= end]
+
+
+def diagnose(
+    snap: SubnetSnapshot, hotkey: str, history: Sequence[SubnetSnapshot], *, role: str = "auto"
+) -> Diagnosis:
+    history = sorted([s for s in history if s.block < snap.block], key=lambda s: s.block)
+    report = check(
+        snap, hotkey, role=role, history=history + [snap],
+        order=eviction_order(snap), rate=registrations_per_day(history + [snap]),
+    )
+    n = snap.by_hotkey(hotkey)
+    causes: list[Cause] = []
+
+    if n is None:
+        return Diagnosis(snap.netuid, hotkey, snap.block, role, report, None, None, causes)
+
+    role = infer_role(n, role)
+    end = snap.block - _blocks(CHANGE_WINDOW_HOURS)
+    base_snaps = _window(history, end - _blocks(BASELINE_HOURS), end)
+    if not base_snaps and len(history) >= 3:
+        # Less than a day recorded: compare with the oldest third we have.
+        base_snaps = history[: max(1, len(history) // 3)]
+    change_hours = (
+        (snap.block - base_snaps[-1].block) * BLOCK_SECONDS / 3600 if base_snaps else None
+    )
+    own_base = [b.by_hotkey(hotkey) for b in base_snaps]
+    own_base = [r for r in own_base if r is not None and r.uid == n.uid]
+
+    own_change = subnet_change = None
+    if own_base:
+        own_change = _pct(n.emission_rao, statistics.median(r.emission_rao for r in own_base))
+    miners_now = [m.emission_rao for m in snap.neurons if not m.validator_permit]
+    if base_snaps and miners_now:
+        base_meds = [
+            statistics.median([m.emission_rao for m in b.neurons if not m.validator_permit] or [0])
+            for b in base_snaps
+        ]
+        subnet_change = _pct(statistics.median(miners_now), statistics.median(base_meds))
+
+    findings = {f.code: f for f in report.findings}
+
+    # 1. Subnet-wide: you fell, but so did everyone. Not your problem.
+    if (
+        own_change is not None and subnet_change is not None and own_change < -20
+        and subnet_change <= own_change * SUBNET_WIDE_RATIO
+    ):
+        causes.append(Cause(
+            "SUBNET_WIDE_DROP",
+            "The whole subnet dropped, not just you",
+            "Your emission fell about as much as the subnet's median miner.",
+            "Nothing to fix on your side; watch the subnet's announcements.",
+            [Evidence("own emission change %", snap.block, round(own_change, 1)),
+             Evidence("subnet median emission change %", snap.block,
+                      round(subnet_change, 1))],
+        ))
+
+    if role == "miner":
+        # 2. Validators stopped weighting this miner.
+        if "NO_VALIDATOR_WEIGHTS" in findings or (
+            own_base and n.w_in_share is not None
+            and statistics.median((r.w_in_share or 0) for r in own_base) > 0
+            and n.w_in_share < 0.5 * statistics.median((r.w_in_share or 0) for r in own_base)
+        ):
+            ev = [Evidence("validators setting weight on you", snap.block, n.w_in_count)]
+            if own_base:
+                ev.append(Evidence("validators weighting you 24-48h ago (median)",
+                                   base_snaps[-1].block,
+                                   statistics.median((r.w_in_count or 0) for r in own_base)))
+            if n.incentive == 0 or (own_change is not None and own_change < -50):
+                ev.append(Evidence("incentive now", snap.block, round(n.incentive, 6)))
+            if n.axon is None:
+                ev.append(Evidence("axon published on chain", snap.block, None))
+            causes.append(Cause(
+                "VALIDATORS_NOT_WEIGHTING",
+                "Validators stopped scoring this miner",
+                "Fewer validators set weight on you than before, so your incentive falls. "
+                "Usually validators cannot reach the miner, it answers with errors, or it "
+                "runs an outdated version.",
+                "Test the axon port from another machine, read the miner log for rejected "
+                "or timed-out requests, and compare your version with the subnet's latest.",
+                ev,
+            ))
+        # 3. Axon not published.
+        if "AXON_NOT_SERVED" in findings:
+            causes.append(Cause(
+                "AXON_NOT_SERVED",
+                "The miner is not published on chain",
+                "No IP and port are registered for this hotkey, so validators cannot query it.",
+                "Start the miner with the correct external IP and port so it serves its axon.",
+                [Evidence("axon", snap.block, None)],
+            ))
+        # 4. Out-competed: still weighted by as many validators, but a smaller share.
+        if own_base and own_change is not None and own_change < -30 and "SUBNET_WIDE_DROP" not in {
+            c.code for c in causes
+        }:
+            base_count = statistics.median((r.w_in_count or 0) for r in own_base)
+            if n.w_in_count is not None and base_count > 0 and n.w_in_count >= base_count:
+                causes.append(Cause(
+                    "OUTPERFORMED",
+                    "Other miners are scoring higher",
+                    "The same validators still weight you, but give you a smaller share.",
+                    "Compare your output with the top miners and the subnet's scoring code.",
+                    [Evidence("own emission change %", snap.block, round(own_change, 1)),
+                     Evidence("validators weighting you", snap.block, n.w_in_count, base_count)],
+                ))
+    else:
+        if "WEIGHTS_INACTIVE" in findings or "WEIGHTS_STALE" in findings:
+            f = findings.get("WEIGHTS_INACTIVE") or findings["WEIGHTS_STALE"]
+            ev = [Evidence("blocks since last weights", snap.block, f.evidence["blocks_since"],
+                           f.evidence.get("activity_cutoff") or f.evidence.get("threshold"))]
+            if own_change is not None and own_change < -20:
+                ev.append(Evidence("own emission change %", snap.block, round(own_change, 1)))
+            if n.vtrust is not None and own_base and own_base[-1].vtrust is not None \
+                    and n.vtrust < own_base[-1].vtrust - 0.1:
+                ev.append(Evidence("vtrust", snap.block, round(n.vtrust, 3),
+                                   round(own_base[-1].vtrust, 3)))
+            causes.append(Cause(
+                "VALIDATOR_NOT_SETTING_WEIGHTS",
+                "The validator stopped setting weights",
+                "Weights are getting old; dividends fall and the chain will mark the "
+                "validator inactive at the activity cutoff.",
+                "Check that the validator loop runs and its set_weights calls succeed.",
+                ev,
+            ))
+        elif "LOW_VTRUST" in findings:
+            f = findings["LOW_VTRUST"]
+            causes.append(Cause(
+                "WEIGHTS_OFF_CONSENSUS",
+                "Your weights disagree with the other validators",
+                "VTrust measures how well your weights match consensus.",
+                "Run the subnet's current validator release and check your scoring inputs.",
+                [Evidence("vtrust", snap.block, f.evidence["vtrust"],
+                          f.evidence["validator_median"])],
+            ))
+        if "NO_VALIDATOR_PERMIT" in findings:
+            permitted = [v.total_stake_rao for v in snap.neurons if v.validator_permit]
+            causes.append(Cause(
+                "NO_PERMIT",
+                "Stake is below the validator permit threshold",
+                "Only the top-staked neurons get a permit; without one your weights do not count.",
+                "Add stake (or attract delegation) above the lowest permitted validator.",
+                [Evidence("your stake (rao)", snap.block, n.total_stake_rao,
+                          min(permitted) if permitted else None)],
+            ))
+
+    # 5. Re-registered: same hotkey, new registration block (it was evicted and came back).
+    if own_base and any(r.block_at_registration != n.block_at_registration for r in own_base):
+        causes.append(Cause(
+            "REREGISTERED",
+            "This hotkey was deregistered and registered again",
+            "Its registration block changed, so history before it belongs to an earlier life.",
+            "Fix what got it evicted before immunity ends again.",
+            [Evidence("registration block", snap.block, n.block_at_registration,
+                      own_base[0].block_at_registration)],
+        ))
+
+    # 6. Immunity just ended and emission is at the bottom.
+    if "EVICTION_RISK" in findings:
+        f = findings["EVICTION_RISK"]
+        ev = [Evidence("eviction rank", snap.block, f.evidence["rank"],
+                       f.evidence["threshold_rank"])]
+        if snap.block - n.block_at_registration - snap.immunity_period < _blocks(48):
+            ev.append(Evidence("blocks since immunity ended", snap.block,
+                               snap.block - n.block_at_registration - snap.immunity_period))
+        if f.evidence.get("eta_hours") is not None:
+            ev.append(Evidence("estimated hours to eviction", snap.block, f.evidence["eta_hours"]))
+        causes.append(Cause(
+            "LOWEST_EMISSION_NOT_IMMUNE",
+            "Lowest emission among neurons that can be evicted",
+            "On a full subnet each new registration evicts the non-immune neuron with the "
+            "lowest emission.",
+            "Raise emission quickly or expect deregistration; re-registering costs a burn.",
+            ev,
+        ))
+
+    order = {"high": 0, "medium": 1, "low": 2}
+    causes.sort(key=lambda c: order[c.confidence])
+    return Diagnosis(snap.netuid, hotkey, snap.block, role, report, own_change, subnet_change,
+                     causes, change_hours)
