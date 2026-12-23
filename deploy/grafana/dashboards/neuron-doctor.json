@@ -59,7 +59,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_health_score{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -123,7 +123,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_eviction_rank{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -199,7 +199,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_health_score{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -243,7 +243,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_eviction_rank{netuid=~\"$netuid\"} > 0",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\"}[30m])) > 0",
           "legendFormat": "{{label}}"
         }
       ],
@@ -285,7 +285,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_incentive{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_incentive{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         },
         {
@@ -294,7 +294,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_subnet_miner_median_incentive{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid) (last_over_time(neuron_doctor_subnet_miner_median_incentive{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "median subnet {{netuid}}"
         }
       ],
@@ -335,7 +335,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_validators_weighting{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_validators_weighting{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -377,7 +377,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_emission_alpha{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_emission_alpha{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -419,7 +419,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_blocks_since_weights{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_blocks_since_weights{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -461,7 +461,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "neuron_doctor_subnet_registrations_per_day{netuid=~\"$netuid\"}",
+          "expr": "max by (netuid) (last_over_time(neuron_doctor_subnet_registrations_per_day{netuid=~\"$netuid\"}[30m]))",
           "legendFormat": "subnet {{netuid}}"
         }
       ],
@@ -502,7 +502,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(time() - neuron_doctor_last_snapshot_timestamp{netuid=~\"$netuid\"}) / 60",
+          "expr": "(time() - max by (netuid) (neuron_doctor_last_snapshot_timestamp{netuid=~\"$netuid\"})) / 60",
           "legendFormat": "subnet {{netuid}}"
         }
       ],
@@ -522,5 +522,6 @@
         }
       }
     }
-  ]
+  ],
+  "description": "Neuron Doctor: why a Bittensor miner or validator is not earning, and how close it is to deregistration. History before 23 Dec 2026 00:30 UTC was imported from recorded snapshots."
 }
