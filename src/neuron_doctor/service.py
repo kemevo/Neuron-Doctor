@@ -143,3 +143,71 @@ def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[
     snaps = store.sample(netuid, start, head.block, 100)
     return {"netuid": netuid, "hotkey": hotkey,
             "events": [asdict(e) for e in build_timeline(snaps, hotkey)]}
+
+
+def incident_frames(snapshots, hotkey: str, notes: dict | None = None) -> dict[str, Any]:
+    """Frame-by-frame view of one hotkey for the interactive replay.
+
+    Each frame is what the tool saw at that snapshot (place in line, time left,
+    health, emission, validators weighting it); ``alerts`` are what the alert
+    engine would have sent, replayed over the same snapshots.
+    """
+    from collections import deque
+
+    from .health import check
+    from .replay import HISTORY_WINDOW, _rate, replay
+
+    snaps = list(snapshots)
+    res = replay(iter(snaps), hotkeys={hotkey})
+    alerts = [
+        {"block": a.block, "at": a.at, "kind": a.kind, "severity": a.severity, "code": a.code,
+         "title": a.title}
+        for a in res.alerts if a.hotkey == hotkey
+    ]
+    frames = []
+    window: deque = deque()
+    recent: deque = deque(maxlen=2)
+    for snap in snaps:
+        window.append((snap.block, {(n.uid, n.block_at_registration) for n in snap.neurons}))
+        while window and window[0][0] < snap.block - HISTORY_WINDOW:
+            window.popleft()
+        recent.append(snap)
+        rate = _rate(window, snap.block)
+        me = snap.by_hotkey(hotkey)
+        if me is None and frames and not frames[-1]["registered"]:
+            continue  # one frame after it is gone is enough
+        report = check(snap, hotkey, rate=rate, history=list(recent))
+        m = report.metrics
+        frames.append({
+            "block": snap.block,
+            "at": snap.collected_at,
+            "registered": me is not None,
+            "score": report.score,
+            "rank": m.get("eviction_rank"),
+            "candidates": m.get("eviction_candidates"),
+            "eta_hours": m.get("eviction_eta_hours"),
+            "immunity_hours": round(m.get("immunity_blocks_left", 0) * BLOCK_SECONDS / 3600, 2)
+            if me is not None else None,
+            "emission_alpha": me.emission_rao / 1e9 if me else None,
+            "incentive": me.incentive if me else None,
+            "validators_weighting": me.w_in_count if me else None,
+            "findings": [f.code for f in report.findings],
+        })
+    gone = next((f for f in frames if not f["registered"]), None)
+    first_warning = next((a for a in alerts if a["code"] == "EVICTION_RISK"
+                          and a["kind"] in ("open", "escalate")), None)
+    first_problem = next((a for a in alerts if a["kind"] == "open"
+                          and a["code"] != "NOT_REGISTERED"), None)
+    summary = {}
+    if gone:
+        last = max((f for f in frames if f["registered"]), key=lambda f: f["block"])
+        if first_warning:
+            summary["warning_lead_hours"] = [
+                round((last["at"] - first_warning["at"]) / 3600, 1),
+                round((gone["at"] - first_warning["at"]) / 3600, 1)]
+        if first_problem:
+            summary["first_problem"] = first_problem["code"]
+            summary["first_problem_lead_hours"] = round(
+                (gone["at"] - first_problem["at"]) / 3600, 1)
+    return {"netuid": snaps[0].netuid if snaps else None, "hotkey": hotkey,
+            "notes": notes or {}, "frames": frames, "alerts": alerts, "summary": summary}

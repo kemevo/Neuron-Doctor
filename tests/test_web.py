@@ -1,0 +1,73 @@
+import json
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from neuron_doctor.fake import SimulatedSubnet  # noqa: E402
+from neuron_doctor.risk import eviction_order  # noqa: E402
+from neuron_doctor.store import Store  # noqa: E402
+from neuron_doctor.web.api import create_app  # noqa: E402
+
+
+@pytest.fixture
+def client(tmp_path):
+    sim = SimulatedSubnet(seed=9, registrations_every=300)
+    path = tmp_path / "db.sqlite"
+    with Store(path) as store:
+        for _ in range(40):
+            store.save(sim.snapshot())
+            sim.advance(100)
+        snap = store.latest(sim.netuid)
+    acc = tmp_path / "acc.json"
+    acc.write_text(json.dumps({"totals": {"observed": 1}}))
+    app = create_app(str(path), accuracy_path=str(acc), per_minute=1000)
+    return TestClient(app), sim, snap
+
+
+def test_pages_and_api(client):
+    c, sim, snap = client
+    hk = eviction_order(snap)[0].hotkey
+    assert c.get("/").status_code == 200 and "Neuron Doctor" in c.get("/").text
+    assert c.get("/static/app.js").status_code == 200
+    assert c.get("/api/subnets").json()[0]["netuid"] == sim.netuid
+    assert c.get(f"/api/find/{hk}").json()[0]["netuid"] == sim.netuid
+    d = c.get(f"/api/diagnosis/{sim.netuid}/{hk}").json()
+    assert d["registered"] and d["data"]["block"] == snap.block
+    assert c.get(f"/api/survival/{sim.netuid}/{hk}?change=20").status_code == 200
+    assert c.get(f"/api/xray/{sim.netuid}/{hk}").status_code == 200
+    assert c.get(f"/api/line/{sim.netuid}").json()["line"][0]["hotkey"] == hk
+    assert c.get("/api/accuracy").json()["totals"]["observed"] == 1
+    assert c.get("/api/replay").status_code == 404  # none published in this test
+
+
+def test_bad_input_is_refused_before_any_query(client):
+    c, sim, _ = client
+    assert c.get(f"/api/diagnosis/{sim.netuid}/not-a-key").status_code == 422
+    assert c.get(f"/api/diagnosis/{sim.netuid}/' OR 1=1 --").status_code in (404, 422)
+    assert c.get("/api/diagnosis/abc/x").status_code == 422
+    hk = "5" * 47
+    assert c.get(f"/api/survival/{sim.netuid}/{hk}?change=5000").status_code == 422
+
+
+def test_security_headers_and_rate_limit(tmp_path):
+    path = tmp_path / "db.sqlite"
+    with Store(path) as store:
+        store.save(SimulatedSubnet().snapshot())
+    c = TestClient(create_app(str(path), per_minute=3))
+    r = c.get("/api/subnets")
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    codes = [c.get("/api/subnets").status_code for _ in range(4)]
+    assert codes[-1] == 429
+
+
+def test_web_opens_the_database_read_only(tmp_path):
+    path = tmp_path / "db.sqlite"
+    with Store(path) as store:
+        store.save(SimulatedSubnet().snapshot())
+    ro = Store(path, read_only=True)
+    import sqlite3
+
+    with pytest.raises(sqlite3.OperationalError):
+        ro.save(SimulatedSubnet(seed=2).snapshot())

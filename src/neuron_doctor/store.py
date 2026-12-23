@@ -105,8 +105,16 @@ _NEURON_PLACEHOLDERS = ", ".join("?" for _ in _NEURON_COLUMNS)
 class Store:
     CACHE_SIZE = 256  # decoded snapshots kept in memory (they never change once saved)
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, read_only: bool = False):
         self.path = str(path)
+        self.read_only = read_only
+        self._cache: dict[tuple[int, int], SubnetSnapshot] = {}
+        if read_only:
+            # Readers (web API, MCP) never write: open the file in read-only mode.
+            uri = Path(self.path).resolve().as_uri() + "?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, timeout=30, check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            return
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path, timeout=30)
@@ -120,7 +128,6 @@ class Store:
             (str(SCHEMA_VERSION),),
         )
         self._conn.commit()
-        self._cache: dict[tuple[int, int], SubnetSnapshot] = {}
 
     def close(self) -> None:
         self._conn.close()

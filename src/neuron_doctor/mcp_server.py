@@ -32,7 +32,7 @@ def build_server(db_path: str):
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     def with_store(fn, *args, **kwargs) -> Any:
-        with Store(db_path) as store:
+        with Store(db_path, read_only=True) as store:
             return fn(store, *args, **kwargs)
 
     @server.tool(annotations=read_only)

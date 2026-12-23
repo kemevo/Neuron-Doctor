@@ -304,6 +304,7 @@ def replay_cmd(
     confirm: int = typer.Option(2, help="Readings needed before a warning opens."),
     urgent: bool = typer.Option(True, help="Critical eviction risk opens on the first reading."),
     horizon_hours: float = typer.Option(48.0, help="Window that makes a warning 'necessary'."),
+    out: Path = typer.Option(None, help="Also write an accuracy report (JSON) for the web app."),
 ) -> None:
     """Re-run the engine over recorded data and score its eviction warnings.
 
@@ -341,6 +342,10 @@ def replay_cmd(
                         f"block {a.block} {a.kind:11} {a.severity:8} {a.code:22} "
                         f"{a.hotkey[:10]} {a.title}"
                     )
+    if out is not None:
+        from .replay import accuracy_report
+
+        out.write_text(json.dumps(accuracy_report(results)), encoding="utf-8")
     console.print_json(json.dumps(results))
 
 
@@ -680,6 +685,49 @@ def mcp_cmd(
         console.print(f"[red]no database at {db}[/red]")
         raise typer.Exit(2)
     main(str(db))
+
+
+@app.command("export-replay")
+def export_replay(
+    out: Path = typer.Option(..., help="JSON file for the web replay."),
+    dataset: Path = typer.Option(Path("demo/sn102-eviction.sqlite.gz"), help="Dataset."),
+    netuid: int = typer.Option(None),
+    hotkey: str = typer.Option(None),
+) -> None:
+    """Frame-by-frame incident data for the web app's interactive replay."""
+    from . import service
+    from .dataset import open_dataset
+
+    with open_dataset(dataset) as (store, notes):
+        netuid = netuid if netuid is not None else notes.get("netuid")
+        hotkey = hotkey or notes.get("hotkey")
+        if netuid is None or not hotkey:
+            console.print("[red]give --netuid and --hotkey (the dataset has no notes)[/red]")
+            raise typer.Exit(2)
+        data = service.incident_frames(store.iter_snapshots(netuid), hotkey, notes)
+    out.write_text(json.dumps(data), encoding="utf-8")
+    console.print(f"wrote {len(data['frames'])} frames and {len(data['alerts'])} alerts to {out}")
+
+
+@app.command("web")
+def web_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data (read-only)."),
+    host: str = typer.Option("127.0.0.1", help="Address to listen on."),
+    port: int = typer.Option(8080),
+    accuracy: Path = typer.Option(None, help="Replay results JSON for the accuracy page."),
+    replay: Path = typer.Option(None, help="export-replay JSON for the replay page."),
+) -> None:
+    """Serve the read-only web app and JSON API."""
+    import uvicorn
+
+    from .web.api import create_app
+
+    if not db.exists():
+        console.print(f"[red]no database at {db}[/red]")
+        raise typer.Exit(2)
+    app_ = create_app(str(db), accuracy_path=str(accuracy) if accuracy else None,
+                      replay_path=str(replay) if replay else None)
+    uvicorn.run(app_, host=host, port=port, proxy_headers=True, log_level="warning")
 
 
 def main() -> None:  # pragma: no cover

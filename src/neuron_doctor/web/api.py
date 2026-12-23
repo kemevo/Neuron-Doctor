@@ -1,0 +1,151 @@
+"""FastAPI app. Every answer comes from recorded data through ``service``.
+
+The database is opened read-only, inputs are validated before they reach a
+query, nothing is fetched from the chain per request, and each client address
+gets a small request budget so one visitor cannot hog the server.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any
+
+from .. import service
+from ..store import Store
+
+SS58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{46,48}$")
+STATIC = Path(__file__).parent / "static"
+
+
+class RateLimiter:
+    def __init__(self, per_minute: int = 60):
+        self.per_minute = per_minute
+        self._hits: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] < now - 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                return False
+            q.append(now)
+            return True
+
+
+def create_app(
+    db_path: str,
+    *,
+    accuracy_path: str | None = None,
+    replay_path: str | None = None,
+    per_minute: int = 60,
+):
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
+
+    app = FastAPI(title="Neuron Doctor", docs_url="/api/docs", redoc_url=None,
+                  openapi_url="/api/openapi.json")
+    limiter = RateLimiter(per_minute)
+    local = threading.local()
+
+    def store() -> Store:
+        s = getattr(local, "store", None)
+        if s is None:
+            s = local.store = Store(db_path, read_only=True)
+        return s
+
+    def hotkey_ok(hotkey: str) -> str:
+        if not SS58.match(hotkey):
+            raise HTTPException(422, "not an SS58 hotkey address")
+        return hotkey
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.url.path not in (
+            "/api/docs", "/api/openapi.json"
+        ):
+            ip = request.headers.get("cf-connecting-ip") or (
+                request.client.host if request.client else "?")
+            if not limiter.allow(ip):
+                return JSONResponse({"detail": "too many requests, try again in a minute"},
+                                    status_code=429)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        return response
+
+    def answer(out: dict[str, Any]) -> dict[str, Any]:
+        if "error" in out:
+            raise HTTPException(404, out["error"])
+        return out
+
+    @app.get("/api/health")
+    def health() -> dict:
+        subs = service.subnets(store())
+        return {"ok": bool(subs), "subnets": len(subs),
+                "newest_minutes": min((s["age_minutes"] for s in subs), default=None)}
+
+    @app.get("/api/subnets")
+    def subnets() -> list[dict]:
+        return service.subnets(store())
+
+    @app.get("/api/find/{hotkey}")
+    def find(hotkey: str) -> list[dict]:
+        return service.find_hotkey(store(), hotkey_ok(hotkey))
+
+    @app.get("/api/diagnosis/{netuid}/{hotkey}")
+    def diagnosis(netuid: int, hotkey: str) -> dict:
+        return answer(service.diagnosis(store(), netuid, hotkey_ok(hotkey)))
+
+    @app.get("/api/line/{netuid}")
+    def line(netuid: int, top: int = 10) -> dict:
+        return answer(service.eviction_line(store(), netuid, min(max(top, 1), 50)))
+
+    @app.get("/api/survival/{netuid}/{hotkey}")
+    def survival(netuid: int, hotkey: str, change: float = 0.0) -> dict:
+        if not -100 < change <= 1000:
+            raise HTTPException(422, "change must be between -100 and 1000 percent")
+        extra = (change,) if change else ()
+        return answer(service.survival(store(), netuid, hotkey_ok(hotkey), extra))
+
+    @app.get("/api/xray/{netuid}/{hotkey}")
+    def xray(netuid: int, hotkey: str) -> dict:
+        return service.validator_xray(store(), netuid, hotkey_ok(hotkey))
+
+    @app.get("/api/timeline/{netuid}/{hotkey}")
+    def timeline(netuid: int, hotkey: str) -> dict:
+        return answer(service.timeline(store(), netuid, hotkey_ok(hotkey)))
+
+    def static_json(path: str | None, what: str) -> Any:
+        if not path or not Path(path).exists():
+            raise HTTPException(404, f"no {what} published yet")
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+
+    @app.get("/api/accuracy")
+    def accuracy() -> Any:
+        return static_json(accuracy_path, "accuracy report")
+
+    @app.get("/api/replay")
+    def replay() -> Any:
+        return static_json(replay_path, "incident replay")
+
+    if STATIC.exists():
+        app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+        @app.get("/")
+        def index():
+            return FileResponse(STATIC / "index.html")
+
+    return app

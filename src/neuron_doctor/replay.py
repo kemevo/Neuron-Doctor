@@ -244,3 +244,43 @@ def replay(
                 result.unnecessary_alerts += 1
     result.hotkey_weeks = sum(watched_blocks.values()) * BLOCK_SECONDS / (7 * 86400)
     return result
+
+
+def accuracy_report(summaries: list[dict]) -> dict:
+    """Totals over per-subnet replay summaries, for publishing (web accuracy page)."""
+    import datetime as _dt
+
+    observed = sum(s["deregistrations_observed"] for s in summaries)
+    scored = sum(s["deregistrations_evaluated"] for s in summaries)
+    warned = sum(s["warned_before_deregistration"] for s in summaries)
+    unneeded = [s["unnecessary_per_hotkey_week"] for s in summaries
+                if s["unnecessary_per_hotkey_week"] is not None]
+    first = min((s["blocks"][0] for s in summaries), default=None)
+    last = max((s["blocks"][1] for s in summaries), default=None)
+    return {
+        "generated_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        "window": f"blocks {first}-{last}" if first is not None else "",
+        "totals": {
+            "observed": observed,
+            "scored": scored,
+            "warned": warned,
+            "recall": warned / scored if scored else None,
+            "unnecessary_per_hotkey_week_max": max(unneeded, default=0.0),
+        },
+        "subnets": summaries,
+        "method": [
+            "A deregistration is a UID whose hotkey changed between two snapshots, about "
+            "20 minutes apart.",
+            "Scored: seen in at least two snapshots, and past immunity when last seen or "
+            "with immunity running out before the next snapshot. The rest are counted as "
+            "excluded, with the reason.",
+            "Recall: scored deregistrations with an eviction warning open within the 48 "
+            "hours before.",
+            "Lead time is a range: from the first warning to the last snapshot that still "
+            "had the hotkey, and to the first one without it.",
+            "Unneeded: an eviction warning whose hotkey was still registered 48 hours later, "
+            "per hotkey-week watched.",
+            "The time estimate uses the last three days' registration rate; registrations "
+            "come in bursts, so a neuron can go sooner or later than estimated.",
+        ],
+    }
