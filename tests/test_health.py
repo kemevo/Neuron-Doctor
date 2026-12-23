@@ -68,3 +68,21 @@ def test_new_miner_immunity_warning():
     report = check(sim.snapshot(), newest)
     assert "IMMUNITY_ENDING" in codes(report)
     assert "EVICTION_RISK" not in codes(report)
+
+
+def test_eviction_warning_also_comes_from_the_expected_time():
+    from neuron_doctor.health import EVICTION_WARN_HOURS
+
+    sim = SimulatedSubnet(registrations_every=100, immunity_period=700)
+    history = []
+    for _ in range(40):
+        sim.advance(100)
+        history.append(sim.snapshot())
+    snap = history[-1]
+    from neuron_doctor.risk import eviction_order
+
+    sixth = eviction_order(snap)[5]  # place 6: past the rank threshold of 3
+    report = check(snap, sixth.hotkey, history=history)
+    f = next(f for f in report.findings if f.code == "EVICTION_RISK")
+    assert f.evidence["eta_hours"] <= EVICTION_WARN_HOURS
+    assert "about" in f.title

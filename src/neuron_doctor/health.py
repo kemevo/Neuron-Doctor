@@ -20,7 +20,8 @@ CRITICAL, WARN, INFO = "critical", "warn", "info"
 IMMUNITY_WARN_BLOCKS = BLOCKS_PER_DAY  # warn when less than ~1 day of immunity is left
 EVICTION_WARN_RANK = 3  # warn when among the next 3 to be evicted ...
 EVICTION_WARN_FRACTION = 0.02  # ... or in the bottom 2% of candidates
-EVICTION_CRITICAL_HOURS = 24.0
+EVICTION_WARN_HOURS = 6.0  # ... or expected to be evicted within this many hours
+EVICTION_CRITICAL_HOURS = 3.0
 LOW_INCENTIVE_RATIO = 0.25  # incentive below 25% of the miner median
 DEFAULT_ACTIVITY_CUTOFF = 5000  # blocks; used when the subnet does not report one
 STALE_WEIGHTS_FRACTION = 0.5  # warn at half the activity cutoff
@@ -146,17 +147,20 @@ def check(
         )
     if risk.rank is not None and risk.subnet_full:
         limit = max(EVICTION_WARN_RANK, int(risk.candidates * EVICTION_WARN_FRACTION))
-        if risk.rank <= limit:
-            soon = risk.eta_hours is not None and risk.eta_hours <= EVICTION_CRITICAL_HOURS
+        eta = risk.eta_hours
+        if risk.rank <= limit or (eta is not None and eta <= EVICTION_WARN_HOURS):
+            soon = eta is not None and eta <= EVICTION_CRITICAL_HOURS
+            when = f" (about {eta:.1f} h at the current registration rate)" if eta else ""
             findings.append(
                 Finding(
                     "EVICTION_RISK",
                     CRITICAL if soon or risk.rank == 1 else WARN,
-                    f"Number {risk.rank} in line to be evicted",
+                    f"Number {risk.rank} in line to be evicted{when}",
                     {
                         "block": snap.block,
                         "rank": risk.rank,
                         "threshold_rank": limit,
+                        "threshold_hours": EVICTION_WARN_HOURS,
                         "candidates": risk.candidates,
                         "emission_rao": n.emission_rao,
                         "registrations_per_day": round(risk.registrations_per_day, 2),

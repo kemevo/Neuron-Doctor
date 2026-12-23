@@ -95,3 +95,10 @@ def test_deregistration_does_not_report_other_findings_as_resolved():
     later = eng.evaluate(report(["NOT_REGISTERED"], 4, CRITICAL), 0)
     later += eng.evaluate(report(["NOT_REGISTERED"], 5, CRITICAL), 0)
     assert later == []
+
+
+def test_critical_eviction_risk_opens_on_the_first_reading():
+    eng = AlertEngine()
+    opened = eng.evaluate(report(["EVICTION_RISK"], 1, CRITICAL), 0)
+    assert [(a.kind, a.code) for a in opened] == [("open", "EVICTION_RISK")]
+    assert eng.evaluate(report(["EVICTION_RISK"], 2, WARN), 0) == []  # needs two to open

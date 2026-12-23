@@ -3,8 +3,9 @@
 Brakes against false alarms (all on by default):
 
 - **Confirmation:** a finding must appear in ``confirm`` consecutive
-  evaluations before an alert opens (a registration miss is a fact and opens
-  at once).
+  evaluations before an alert opens. Two kinds open at once: a registration
+  miss (a fact) and a critical eviction risk (the eviction may come before a
+  second reading).
 - **Hysteresis:** an open alert closes only after the finding has been absent
   for ``clear`` consecutive evaluations.
 - **Subnet-wide suppression:** when most miners on the subnet lose incentive
@@ -113,7 +114,8 @@ class AlertEngine:
                 st.open[code] = finding
                 continue
             st.pending[code] = st.pending.get(code, 0) + 1
-            needed = 1 if code in IMMEDIATE_CODES else self.confirm
+            urgent = code == "EVICTION_RISK" and finding.severity == CRITICAL
+            needed = 1 if code in IMMEDIATE_CODES or urgent else self.confirm
             if st.pending[code] >= needed:
                 st.pending.pop(code)
                 st.open[code] = finding
