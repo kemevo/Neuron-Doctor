@@ -156,6 +156,13 @@ class BittensorSource:
                 raise ChainError(f"subnet {netuid} does not exist at block {view.block}")
             self._pace()
             hyper = view.subnets.subnet_hyperparameters(netuid) or {}
+            # VTrust is not in the metagraph runtime record; the lite neuron
+            # listing carries it as ``validator_trust`` (u16).
+            self._pace()
+            vtrust = {
+                int(x.uid): x.raw.get("validator_trust")
+                for x in (view.neurons.neurons(netuid) or [])
+            }
             weights: dict[int, dict[int, float]] = {}
             if with_weights:
                 self._pace()
@@ -164,7 +171,7 @@ class BittensorSource:
             raise
         except Exception as exc:  # noqa: BLE001
             raise ChainError(f"reading subnet {netuid} failed: {exc}") from exc
-        return build_snapshot(graph, hyper, weights, collected_at=time.time())
+        return build_snapshot(graph, hyper, weights, collected_at=time.time(), vtrust=vtrust)
 
 
 def build_snapshot(
@@ -174,10 +181,12 @@ def build_snapshot(
     *,
     collected_at: float,
     source: str = "live",
+    vtrust: dict[int, Any] | None = None,
 ) -> SubnetSnapshot:
     """Convert an SDK ``Metagraph`` (plus hyperparameters and weights) to a snapshot."""
     raw = getattr(graph, "raw", {}) or {}
     vtrust_col = list(raw.get("validator_trust") or [])
+    vtrust = vtrust or {}
     hyper = _plain(dict(hyper))
 
     stake_by_uid = {n.uid: float(n.total_stake.rao) for n in graph.neurons}
@@ -207,7 +216,9 @@ def build_snapshot(
                 tao_stake_rao=int(n.tao_stake.rao),
                 total_stake_rao=int(n.total_stake.rao),
                 axon=n.axon,
-                vtrust=_u16_fraction(vtrust_col[n.uid]) if n.uid < len(vtrust_col) else None,
+                vtrust=_u16_fraction(
+                    vtrust.get(n.uid, vtrust_col[n.uid] if n.uid < len(vtrust_col) else None)
+                ),
                 w_in_count=w_count,
                 w_in_share=w_share,
             )

@@ -94,3 +94,9 @@ def test_build_snapshot_without_weights_leaves_them_unknown():
     assert snap.by_uid(0).w_in_count is None
     assert snap.by_uid(0).vtrust is None
     assert not snap.is_full
+
+
+def test_vtrust_from_lite_neurons_wins():
+    graph = G(neurons=[N(0, "5v0", validator_permit=True, total=1)], num_uids=1)
+    snap = build_snapshot(graph, {}, {}, collected_at=1.0, vtrust={0: 65535})
+    assert snap.by_uid(0).vtrust == 1.0
