@@ -121,10 +121,14 @@ class Monitor:
         for a, t in alerts:
             extra = []
             if a.kind in {"open", "escalate"} and t is not None:
-                d = diagnose(snap, t.hotkey, history, role=t.role)
-                extra.append(d.headline)
-                for c in d.causes[:2]:
-                    extra.append(f"likely cause ({c.confidence}): {c.title}")
+                try:
+                    d = diagnose(snap, t.hotkey, history, role=t.role)
+                except Exception:  # noqa: BLE001 - the alert matters more than its RCA
+                    log.exception("root-cause analysis failed for %s", t.name)
+                else:
+                    extra.append(d.headline)
+                    for c in d.causes[:2]:
+                        extra.append(f"likely cause ({c.confidence}): {c.title}")
             if self.notifier.send(format_alert(a, t, extra)):
                 out.append(a)
         return out

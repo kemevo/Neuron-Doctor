@@ -81,3 +81,47 @@ def test_count_alone_is_not_called_outperformed():
     miner.w_in_count = max(b.w_in_count or 0 for b in base if b)
     d = diagnose(snap, miner.hotkey, history)
     assert "OUTPERFORMED" not in {c.code for c in d.causes}
+
+
+def test_diagnose_handles_the_immunity_end_warning():
+    from neuron_doctor.fake import SimulatedSubnet
+    from neuron_doctor.rca import diagnose
+    from neuron_doctor.risk import eviction_order
+
+    sim = SimulatedSubnet(immunity_period=700, registrations_every=10_000)
+    history = []
+    for _ in range(10):
+        history.append(sim.snapshot())
+        sim.advance(100)
+    snap = sim.snapshot()
+    me = next(n for n in snap.neurons if not n.validator_permit)
+    me.block_at_registration = snap.block - 700 + 300
+    me.emission_rao = min(n.emission_rao for n in eviction_order(snap)) - 1
+    d = diagnose(snap, me.hotkey, history)
+    assert any(c.title == "Lowest emission when its immunity ends" for c in d.causes)
+
+
+def test_reregistered_on_another_uid_is_recognised():
+    from neuron_doctor.fake import SimulatedSubnet
+    from neuron_doctor.rca import diagnose
+
+    sim = SimulatedSubnet(seed=3, registrations_every=10_000)
+    history = []
+    for _ in range(30):
+        history.append(sim.snapshot())
+        sim.advance(100)
+    snap = sim.snapshot()
+    old = next(n for n in history[0].neurons if not n.validator_permit)
+    newcomer = next(n for n in snap.neurons if not n.validator_permit and n.uid != old.uid)
+    # the old hotkey comes back on another uid, freshly registered, unscored
+    for n in snap.neurons:
+        if n.hotkey == old.hotkey:
+            n.hotkey = "5" * 47
+    newcomer.hotkey = old.hotkey
+    newcomer.block_at_registration = snap.block - 50
+    newcomer.w_in_count, newcomer.incentive = 0, 0.0
+    d = diagnose(snap, old.hotkey, history)
+    codes = {c.code for c in d.causes}
+    assert "REREGISTERED" in codes
+    v = [c for c in d.causes if c.code == "VALIDATORS_NOT_WEIGHTING"]
+    assert not v or v[0].title == "No validator has scored this miner since it registered"

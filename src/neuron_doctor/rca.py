@@ -107,8 +107,21 @@ def diagnose(
     change_hours = (
         (snap.block - base_snaps[-1].block) * BLOCK_SECONDS / 3600 if base_snaps else None
     )
-    own_base = [b.by_hotkey(hotkey) for b in base_snaps]
-    own_base = [r for r in own_base if r is not None and r.uid == n.uid]
+    own_all = [b.by_hotkey(hotkey) for b in base_snaps]
+    own_all = [r for r in own_all if r is not None]
+    # Only this registration counts as its own history; an earlier life of the
+    # same hotkey (evicted, then registered again) is a different neuron.
+    own_base = [r for r in own_all
+                if r.uid == n.uid and r.block_at_registration == n.block_at_registration]
+    earlier_life = [r for r in own_all
+                    if r.uid != n.uid or r.block_at_registration != n.block_at_registration]
+    if not earlier_life:
+        for b in history:
+            r = b.by_hotkey(hotkey)
+            if r is not None and (r.uid != n.uid
+                                  or r.block_at_registration != n.block_at_registration):
+                earlier_life.append(r)
+                break
 
     own_change = subnet_change = None
     if own_base:
@@ -155,12 +168,17 @@ def diagnose(
                 ev.append(Evidence("incentive now", snap.block, round(n.incentive, 6)))
             if n.axon is None:
                 ev.append(Evidence("axon published on chain", snap.block, None))
-            never = bool(own_base) and base_count == 0
+            hours_registered = (snap.block - n.block_at_registration) * BLOCK_SECONDS / 3600
+            new = not own_base and hours_registered < 24
+            never = new or (bool(own_base) and base_count == 0)
             title = (
-                "No validator scores this miner" if never
+                "No validator has scored this miner since it registered" if new
+                else "No validator scores this miner" if never
                 else "Validators stopped scoring this miner"
             )
             explanation = (
+                f"It registered about {hours_registered:.0f} h ago and no validator sets "
+                "weight on it yet. " if new else
                 "No validator sets weight on you now, and none did before either, "
                 "so you earn nothing. " if never else
                 "Fewer validators set weight on you than before, so your incentive falls. "
@@ -253,32 +271,44 @@ def diagnose(
                           min(permitted) if permitted else None)],
             ))
 
-    # 5. Re-registered: same hotkey, new registration block (it was evicted and came back).
-    if own_base and any(r.block_at_registration != n.block_at_registration for r in own_base):
+    # 5. Re-registered: same hotkey, new registration (it was evicted and came back).
+    if earlier_life:
         causes.append(Cause(
             "REREGISTERED",
             "This hotkey was deregistered and registered again",
-            "Its registration block changed, so history before it belongs to an earlier life.",
+            "Its registration changed, so history before it belongs to an earlier life.",
             "Fix what got it evicted before immunity ends again.",
             [Evidence("registration block", snap.block, n.block_at_registration,
-                      own_base[0].block_at_registration)],
+                      earlier_life[0].block_at_registration),
+             Evidence("uid", snap.block, n.uid, earlier_life[0].uid)],
         ))
 
     # 6. Immunity just ended and emission is at the bottom.
     if "EVICTION_RISK" in findings:
         f = findings["EVICTION_RISK"]
-        ev = [Evidence("eviction rank", snap.block, f.evidence["rank"],
-                       f.evidence["threshold_rank"])]
-        if snap.block - n.block_at_registration - snap.immunity_period < _blocks(48):
+        at_immunity_end = "rank_when_immunity_ends" in f.evidence
+        if at_immunity_end:
+            ev = [Evidence("eviction rank when immunity ends", snap.block,
+                           f.evidence["rank_when_immunity_ends"], f.evidence.get("threshold_rank")),
+                  Evidence("blocks of immunity left", snap.block,
+                           f.evidence.get("immunity_blocks_left"))]
+        else:
+            ev = [Evidence("eviction rank", snap.block, f.evidence.get("rank"),
+                           f.evidence.get("threshold_rank"))]
+        if not at_immunity_end and (
+            snap.block - n.block_at_registration - snap.immunity_period < _blocks(48)
+        ):
             ev.append(Evidence("blocks since immunity ended", snap.block,
                                snap.block - n.block_at_registration - snap.immunity_period))
         if f.evidence.get("eta_hours") is not None:
             ev.append(Evidence("estimated hours to eviction", snap.block, f.evidence["eta_hours"]))
         causes.append(Cause(
             "LOWEST_EMISSION_NOT_IMMUNE",
-            "Lowest emission among neurons that can be evicted",
+            "Lowest emission among neurons that can be evicted"
+            if not at_immunity_end else "Lowest emission when its immunity ends",
             "On a full subnet each new registration evicts the non-immune neuron with the "
-            "lowest emission.",
+            "lowest emission." + (" Its immunity is about to run out, and it would then be "
+                                  "near the front of the line." if at_immunity_end else ""),
             "Raise emission quickly or expect deregistration; re-registering costs a burn.",
             ev,
         ))
