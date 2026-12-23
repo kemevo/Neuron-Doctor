@@ -159,6 +159,25 @@ def create_app(
     def docs():
         return RedirectResponse("/#/api")
 
+    @app.get("/api/subnet/{netuid}/neurons")
+    def subnet_neurons(netuid: int) -> dict:
+        """Every neuron on the subnet as a light row (health, risk, place, emission trend)."""
+        head = store().latest_block(netuid)
+        key = f"neurons:{netuid}:{head}"
+        hit = cache.get(key)
+        if hit:
+            return hit[1]
+        out = answer(service.subnet_neurons(store(), netuid))
+        for k in [k for k in cache if k.startswith(f"neurons:{netuid}:")]:
+            cache.pop(k)
+        cache[key] = (time.time(), out)
+        return out
+
+    @app.get("/api/subnet/{netuid}/changes")
+    def subnet_changes(netuid: int, days: float = 14.0) -> dict:
+        """Changes to the subnet's registration, eviction and scoring settings."""
+        return answer(service.rule_changes(store(), netuid, min(max(days, 1.0), 30.0)))
+
     @app.get("/api/lookup/{address}")
     def lookup(address: str) -> dict:
         """What a public address is on the recorded subnets: hotkey, coldkey or both."""

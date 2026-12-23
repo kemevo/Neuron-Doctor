@@ -266,7 +266,83 @@ async function subnetPage(netuid) {
         el("thead", {}, el("tr", {}, el("th", {}, "UID"), el("th", {}, "Hotkey"), el("th", { class: "num" }, "Immunity left"), el("th", {}, ""))),
         el("tbody", {}, line.immunity_ending.map((n) => el("tr", {}, el("td", { class: "num" }, n.uid),
           el("td", { class: "mono small" }, fmt.short(n.hotkey)), el("td", { class: "num" }, fmt.hours(n.hours_left)),
-          el("td", {}, el("a", { href: "#/check/" + n.hotkey + "/" + netuid }, "Diagnose →")))))))] : null);
+          el("td", {}, el("a", { href: "#/check/" + n.hotkey + "/" + netuid }, "Diagnose →")))))))] : null,
+    staleNote(line.data));
+  const explorer = el("div", {}, el("p", { class: "muted skeleton" }, "Loading every neuron…"));
+  const rules = el("div", {});
+  app.append(el("h2", {}, "Every neuron"), explorer, el("h2", {}, "Rule changes"), rules);
+  api("subnet/" + netuid + "/neurons").then((t) => put(explorer, neuronExplorer(t))).catch((e) => put(explorer, el("p", { class: "err" }, e.message)));
+  api("subnet/" + netuid + "/changes").then((c) => put(rules, ruleChanges(c))).catch((e) => put(rules, el("p", { class: "err" }, e.message)));
+}
+
+// The subnet's neurons as one filterable table: light checks only; the full
+// diagnosis opens from each row.
+function neuronExplorer(t) {
+  const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", none: "" };
+  const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", none: "-" };
+  const lost = (r) => has(r.validators_weighting_24h_ago) && r.validators_weighting_24h_ago > 0 &&
+    has(r.validators_weighting) && r.validators_weighting < r.validators_weighting_24h_ago / 2;
+  const filters = {
+    all: ["All", () => true],
+    critical: ["Critical", (r) => r.eviction_risk === "critical"],
+    risk: ["At risk", (r) => r.eviction_risk === "warn" || r.eviction_risk === "watch"],
+    healthy: ["Healthy", (r) => r.eviction_risk === "low" && r.operational_score >= 85],
+    immune: ["Immune", (r) => r.immunity_hours > 0],
+    ending: ["Immunity ends < 24 h", (r) => r.immunity_hours > 0 && r.immunity_hours <= 24],
+    zero: ["Zero emission", (r) => r.role === "miner" && r.emission_alpha === 0],
+    lost: ["Lost validator support", lost],
+    down: ["Emission down > 50%", (r) => has(r.emission_change_pct_24h) && r.emission_change_pct_24h <= -50],
+    noaxon: ["No axon", (r) => r.role === "miner" && !r.axon_served],
+    newreg: ["Registered < 24 h ago", (r) => r.registered_hours_ago < 24],
+    validators: ["Validators", (r) => r.role === "validator"],
+  };
+  const PAGE = 50;
+  let key = "all", shown = PAGE, query = "";
+  const search = el("input", { placeholder: "Filter by UID or hotkey", "aria-label": "Filter by UID or hotkey", class: "small-input" });
+  const chips = el("div", { class: "row wrap" });
+  const body = el("tbody", {});
+  const more = el("div", { class: "row mt" });
+  const draw = () => {
+    const match = (r) => filters[key][1](r) && (!query || String(r.uid) === query || r.hotkey.toLowerCase().includes(query.toLowerCase()));
+    put(chips, Object.entries(filters).map(([k, [label, test]]) => el("button", { type: "button", class: "chip" + (k === key ? " on" : ""),
+      "aria-pressed": String(k === key), onclick: () => { key = k; shown = PAGE; draw(); } }, label + " " + t.neurons.filter(test).length)));
+    const rows = t.neurons.filter(match);
+    put(body, rows.slice(0, shown).map((r) => el("tr", {},
+      el("td", { class: "num" }, r.uid), el("td", {}, el("span", { class: "mono small" }, fmt.short(r.hotkey))), el("td", {}, r.role),
+      el("td", { class: "num" }, r.operational_score), el("td", {}, tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk])),
+      el("td", { class: "num" }, r.rank ? r.rank + "/" + r.candidates : "-"), el("td", { class: "num" }, has(r.eta_hours) ? fmt.hours(r.eta_hours) : "-"),
+      el("td", { class: "num" }, r.emission_alpha.toFixed(4)), el("td", { class: "num" }, fmt.sign(r.emission_change_pct_24h)),
+      el("td", { class: "num" }, has(r.validators_weighting) ? r.validators_weighting : "-"),
+      el("td", {}, el("a", { href: "#/check/" + r.hotkey + "/" + r.netuid }, "Diagnose →")))));
+    put(more, rows.length > shown ? el("button", { type: "button", class: "ghost small", onclick: () => { shown += PAGE; draw(); } },
+      "Show " + Math.min(PAGE, rows.length - shown) + " more of " + (rows.length - shown)) : null,
+      el("span", { class: "small faint" }, rows.length + " shown by this filter"));
+  };
+  search.addEventListener("input", () => { query = search.value.trim(); shown = PAGE; draw(); });
+  draw();
+  const gone = t.deregistered_last_day || [];
+  return el("div", {},
+    el("p", { class: "muted small" }, "Most at risk first. Health is operational health; the eviction risk is the place in line, judged apart. " +
+      "The 24-hour columns compare with the snapshot from about a day ago" + (t.history_from_block ? " (block " + t.history_from_block + ")" : "") + "."),
+    el("div", { class: "row" }, search), chips,
+    el("div", { class: "scroll mt" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["UID", "Hotkey", "Role", "Health", "Eviction risk", "Place", "Time left", "Emission", "24 h", "Validators", ""].map((h, k) =>
+        el("th", { class: [0, 3, 5, 6, 7, 8, 9].includes(k) ? "num" : "" }, h)))), body)), more,
+    gone.length ? el("details", { class: "mt" }, el("summary", {}, gone.length + " registrations ended in the last day"),
+      el("ul", { class: "small mono" }, gone.map((g) => el("li", {}, "UID " + g.uid + " · " + fmt.short(g.hotkey))))) : null);
+}
+
+function ruleChanges(c) {
+  const ck = c.checked || {};
+  if (!c.changes.length) {
+    return el("p", { class: "muted" }, "No change to the registration, eviction or scoring settings in the " + fmt.int(ck.snapshots) +
+      " snapshots since " + (ck.from_at ? fmt.time(ck.from_at) : "the start of the recording") + " (" + Object.keys(c.watched).length + " settings watched).");
+  }
+  return el("div", { class: "scroll" }, el("table", {},
+    el("thead", {}, el("tr", {}, ["When", "Setting", "Before", "After", "What it means"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, c.changes.map((x) => el("tr", {}, el("td", { class: "small" }, fmt.time(x.at) + " · block " + x.block),
+      el("td", {}, x.name), el("td", { class: "num" }, String(x.before)), el("td", { class: "num" }, String(x.after)),
+      el("td", { class: "small" }, x.impact || "-"))))));
 }
 
 // ---------------------------------------------------------------- check

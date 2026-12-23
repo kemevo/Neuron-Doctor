@@ -185,3 +185,26 @@ def test_lookup_and_coldkey_portfolio(client):
     assert csv.headers["content-type"].startswith("text/csv")
     assert len(csv.text.strip().splitlines()) == len(owned) + 1
     assert c.get("/api/lookup/not-an-address").status_code == 422
+
+
+def test_subnet_neurons_and_rule_changes(client, tmp_path):
+    import copy
+
+    from neuron_doctor import params
+
+    c, sim, snap = client
+    t = c.get(f"/api/subnet/{sim.netuid}/neurons").json()
+    assert len(t["neurons"]) == len(snap.neurons)
+    hk = t["neurons"][0]["hotkey"]
+    d = c.get(f"/api/diagnosis/{sim.netuid}/{hk}").json()
+    assert d["eviction_risk"]["level"] == t["neurons"][0]["eviction_risk"]
+    ch = c.get(f"/api/subnet/{sim.netuid}/changes").json()
+    assert ch["changes"] == [] and ch["checked"]["snapshots"] > 1
+    # A shorter immunity is found, with how many neurons it exposes; a missing value is not.
+    a, b = copy.deepcopy(snap), copy.deepcopy(snap)
+    b.block += 100
+    b.immunity_period = a.immunity_period // 4
+    found = params.diff(a, b)
+    assert [x.key for x in found] == ["immunity_period"] and found[0].neurons_affected is not None
+    b.hyperparams = {k: v for k, v in (b.hyperparams or {}).items() if k != "tempo"}
+    assert "tempo" not in [x.key for x in params.diff(a, b)]

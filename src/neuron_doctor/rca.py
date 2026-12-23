@@ -303,6 +303,22 @@ def diagnose(
              Evidence("uid", snap.block, n.uid, earlier_life[0].uid)],
         ))
 
+    # The subnet's own rules changed in the window: the line can move with no change here.
+    from .params import changes as rule_changes
+
+    recent = [s for s in history if s.block >= snap.block - _blocks(CHANGE_WINDOW_HOURS * 2)]
+    ruled = rule_changes(recent + [snap])
+    if ruled:
+        causes.append(Cause(
+            "SUBNET_RULES_CHANGED",
+            "The subnet's rules changed recently",
+            "A setting that bears on registration, eviction or scoring changed, so the "
+            "eviction line and earnings can move without any change on this neuron's side.",
+            "; ".join(f"{c.name}: {c.before} to {c.after}" + (f" ({c.impact})" if c.impact else "")
+                      for c in ruled[-3:]) + ".",
+            [Evidence(c.name, c.block, c.after, c.before, "before") for c in ruled[-3:]],
+        ))
+
     # 6. Immunity just ended and emission is at the bottom.
     if "EVICTION_RISK" in findings:
         f = findings["EVICTION_RISK"]

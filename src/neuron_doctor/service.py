@@ -121,6 +121,29 @@ def _history(store: Store, snap) -> list:
     return sorted((h for h in past if h.block < snap.block), key=lambda h: h.block) + [snap]
 
 
+def rule_changes(store: Store, netuid: int, days: float = 14.0) -> dict[str, Any]:
+    """Changes to the subnet's watched settings, from consecutive recorded snapshots."""
+    from . import params
+
+    head = store.latest_block(netuid)
+    if head is None:
+        return {"error": f"no recorded data for subnet {netuid}"}
+    metas = store.meta_snapshots(netuid, head - int(days * 86400 / BLOCK_SECONDS), head)
+    found = params.changes(metas)
+    for c in found:  # the impact needs the neurons of the snapshot with the new value
+        full = store.load(netuid, c.block)
+        if full is not None:
+            c.impact, c.neurons_affected = params.impact(c.key, c.before, c.after, full)
+    return {
+        "netuid": netuid,
+        "changes": [asdict(c) for c in reversed(found)],
+        "checked": {"snapshots": len(metas),
+                    "from_block": metas[0].block if metas else None, "to_block": head,
+                    "from_at": metas[0].collected_at if metas else None},
+        "watched": params.WATCHED,
+    }
+
+
 def lookup(store: Store, address: str) -> dict[str, Any]:
     """What a public address is on the recorded subnets: a hotkey, a coldkey, or both.
 
@@ -147,6 +170,66 @@ def lookup(store: Store, address: str) -> dict[str, Any]:
 RISK_ORDER = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "none": 5}
 
 
+def _neuron_rows(store: Store, snap, neurons, data_status: str) -> list[dict[str, Any]]:
+    """One light row per neuron (no root cause analysis), the same checks as the diagnosis."""
+    from .health import check
+
+    order = eviction_order(snap)
+    rate = store.registrations_per_day(snap.netuid, snap.block)
+    history = _history(store, snap)
+    day = int(86400 / BLOCK_SECONDS)
+    day_ago = store.latest(snap.netuid, at_or_before=snap.block - day)
+    rows = []
+    for nr in neurons:
+        report = check(snap, nr.hotkey, order=order, rate=rate, history=history)
+        risk = report.eviction_risk
+        before = day_ago.by_hotkey(nr.hotkey) if day_ago is not None else None
+        if before is not None and before.block_at_registration != nr.block_at_registration:
+            before = None  # an earlier registration: not comparable
+        change = ((nr.emission_rao - before.emission_rao) / before.emission_rao * 100
+                  if before is not None and before.emission_rao else None)
+        rows.append({
+            "netuid": snap.netuid, "name": snap.name, "uid": nr.uid, "hotkey": nr.hotkey,
+            "coldkey": nr.coldkey,
+            "role": "validator" if nr.validator_permit else "miner",
+            "operational_score": report.operational_score, "eviction_risk": risk["level"],
+            "rank": risk["rank"], "candidates": risk["candidates"],
+            "eta_hours": risk["eta_hours"],
+            "immunity_hours": round(immunity_left(nr, snap) * BLOCK_SECONDS / 3600, 1),
+            "registered_hours_ago": round((snap.block - nr.block_at_registration)
+                                          * BLOCK_SECONDS / 3600, 1),
+            "emission_alpha": nr.emission_rao / 1e9,
+            "emission_change_pct_24h": round(change, 1) if change is not None else None,
+            "validators_weighting": nr.w_in_count,
+            "validators_weighting_24h_ago": before.w_in_count if before is not None else None,
+            "axon_served": nr.axon is not None,
+            "findings": [f.code for f in report.findings],
+            "data_status": data_status,
+        })
+    return rows
+
+
+def subnet_neurons(store: Store, netuid: int) -> dict[str, Any]:
+    """Every neuron on the subnet as a light row, for the filterable table.
+
+    Also the registrations that ended in the last day (seen a day ago, gone now).
+    """
+    snap = store.latest(netuid)
+    if snap is None:
+        return {"error": f"no recorded data for subnet {netuid}"}
+    data = _freshness(snap, store)
+    rows = _neuron_rows(store, snap, snap.neurons, data["status"])
+    rows.sort(key=lambda r: (RISK_ORDER.get(r["eviction_risk"], 9), r["rank"] or 10**6, r["uid"]))
+    day_ago = store.latest(netuid, at_or_before=snap.block - int(86400 / BLOCK_SECONDS))
+    now = {(n.hotkey, n.block_at_registration) for n in snap.neurons}
+    gone = ([{"uid": n.uid, "hotkey": n.hotkey, "registered_at_block": n.block_at_registration}
+             for n in day_ago.neurons if (n.hotkey, n.block_at_registration) not in now]
+            if day_ago is not None else [])
+    return {"netuid": netuid, "name": snap.name, "data": data, "neurons": rows,
+            "deregistered_last_day": gone,
+            "history_from_block": day_ago.block if day_ago is not None else None}
+
+
 def portfolio(store: Store, coldkey: str) -> dict[str, Any]:
     """Every neuron this coldkey owns on the recorded subnets, most at risk first.
 
@@ -154,8 +237,6 @@ def portfolio(store: Store, coldkey: str) -> dict[str, Any]:
     analysis): operational health, eviction risk, place, time left, immunity,
     emission now and about a day earlier, validators weighting it.
     """
-    from .health import check
-
     rows: list[dict[str, Any]] = []
     fresh: dict[int, dict[str, Any]] = {}
     for netuid in store.netuids():
@@ -166,31 +247,7 @@ def portfolio(store: Store, coldkey: str) -> dict[str, Any]:
         if not mine:
             continue
         fresh[netuid] = _freshness(snap, store)
-        order = eviction_order(snap)
-        rate = store.registrations_per_day(netuid, snap.block)
-        history = _history(store, snap)
-        day_ago = store.latest(netuid, at_or_before=snap.block - int(86400 / BLOCK_SECONDS))
-        for nr in mine:
-            report = check(snap, nr.hotkey, order=order, rate=rate, history=history)
-            risk = report.eviction_risk
-            before = day_ago.by_hotkey(nr.hotkey) if day_ago is not None else None
-            if before is not None and before.block_at_registration != nr.block_at_registration:
-                before = None  # an earlier registration: not comparable
-            change = ((nr.emission_rao - before.emission_rao) / before.emission_rao * 100
-                      if before is not None and before.emission_rao else None)
-            rows.append({
-                "netuid": netuid, "name": snap.name, "uid": nr.uid, "hotkey": nr.hotkey,
-                "role": "validator" if nr.validator_permit else "miner",
-                "operational_score": report.operational_score, "eviction_risk": risk["level"],
-                "rank": risk["rank"], "candidates": risk["candidates"],
-                "eta_hours": risk["eta_hours"],
-                "immunity_hours": round(immunity_left(nr, snap) * BLOCK_SECONDS / 3600, 1),
-                "emission_alpha": nr.emission_rao / 1e9,
-                "emission_change_pct_24h": round(change, 1) if change is not None else None,
-                "validators_weighting": nr.w_in_count,
-                "findings": [f.code for f in report.findings],
-                "data_status": fresh[netuid]["status"],
-            })
+        rows.extend(_neuron_rows(store, snap, mine, fresh[netuid]["status"]))
     rows.sort(key=lambda r: (RISK_ORDER.get(r["eviction_risk"], 9), r["rank"] or 10**6,
                              r["operational_score"]))
     count = {k: sum(1 for r in rows if r["eviction_risk"] == k) for k in RISK_ORDER}
@@ -308,6 +365,10 @@ def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
                             "text": "This hotkey was evicted before and registered again, so only "
                                     "history since the new registration counts for it. If the "
                                     "earlier eviction had a cause, check it is fixed."})
+            continue
+        if c.code == "SUBNET_RULES_CHANGED":
+            actions.append({"priority": len(actions) + 1, "kind": "context", "severity": "info",
+                            "title": c.title, "text": c.fix})
             continue
         if c.code == "SUBNET_WIDE_DROP":
             text = ("The recent emission drop is subnet-wide, so there is no sign of a fault "

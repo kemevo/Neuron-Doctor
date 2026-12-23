@@ -75,3 +75,39 @@ def test_timeline_follows_every_registration():
     assert kinds.count("immunity_ended") == 2
     # Nothing from the first life is reported as "left" when the hotkey comes back.
     assert "left_eviction_zone" not in kinds
+
+
+def test_a_rule_change_is_a_cause_and_a_notice(tmp_path):
+    from neuron_doctor.monitor import Monitor
+    from neuron_doctor.notify import Notifier
+    from neuron_doctor.rca import diagnose
+    from neuron_doctor.store import Store
+
+    sim = SimulatedSubnet(seed=3, registrations_every=300, immunity_period=2000)
+    snaps = []
+    for _ in range(6):
+        snaps.append(sim.snapshot())
+        sim.advance(100)
+    last = copy.deepcopy(snaps[-1])
+    last.immunity_period = 500
+    hk = last.neurons[25].hotkey
+    d = diagnose(last, hk, snaps[:-1])
+    assert "SUBNET_RULES_CHANGED" in [c.code for c in d.causes]
+
+    class Sink(Notifier):
+        def __init__(self):
+            self.sent = []
+
+        def send(self, text):
+            self.sent.append(text)
+            return True
+
+    with Store(tmp_path / "db.sqlite") as store:
+        for s in snaps[:-1] + [last]:
+            store.save(s)
+        sink = Sink()
+        m = Monitor(store, [], sink, daily_report=False)
+        m._evaluate(sim.netuid, [], snaps[-2].block, send=False)
+        alerts = m._rule_changes(store.load(sim.netuid, last.block), [])
+    assert alerts and alerts[0].kind == "rules_changed"
+    assert "immunity_period" in alerts[0].evidence

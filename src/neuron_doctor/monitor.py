@@ -35,6 +35,7 @@ def format_alert(alert: Alert, target: WatchTarget | None, extra: list[str] = ()
         "escalate": f"{icon} {who}: now critical: {alert.title}",
         "close": f"🟢 {who}: {alert.title}",
         "subnet_wide": f"🟠 subnet {alert.netuid}: {alert.title}",
+        "rules_changed": f"⚙️ subnet {alert.netuid}: {alert.title}",
     }[alert.kind]
     lines = [head, f"netuid {alert.netuid} · block {alert.block} · {alert.code}"]
     if alert.evidence:
@@ -98,6 +99,24 @@ class Monitor:
                 self.notifier.send(report)
         return sent
 
+    def _rule_changes(self, snap, targets) -> list[Alert]:
+        """One notice when the subnet's watched settings differ from the snapshot before."""
+        from .params import diff
+
+        prev = self.store.latest(snap.netuid, at_or_before=snap.block - 1)
+        found = diff(prev, snap) if prev is not None else []
+        if not found:
+            return []
+        mine = sum(1 for t in targets if snap.by_hotkey(t.hotkey) is not None)
+        return [Alert(
+            "rules_changed", snap.netuid, "", "SUBNET_RULES_CHANGED", "warn", snap.block,
+            snap.collected_at, "subnet settings changed",
+            {c.key: f"{c.before} -> {c.after}" for c in found},
+            "; ".join(c.impact for c in found if c.impact)
+            + (f" {mine} watched neuron(s) on this subnet: check their place in line."
+               if mine else ""),
+        )]
+
     def _evaluate(self, netuid, targets, block, *, send: bool) -> list[Alert]:
         snap = self.store.load(netuid, block)
         if snap is None:
@@ -109,6 +128,7 @@ class Monitor:
         alerts: list[tuple[Alert, WatchTarget | None]] = [
             (a, None) for a in self.engine.subnet_notice(snap, snap.collected_at)
         ]
+        alerts.extend((a, None) for a in self._rule_changes(snap, targets))
         suppressed = subnet_wide_problems(snap) | self.engine.subnet_problems(netuid)
         for t in targets:
             report = check(snap, t.hotkey, role=t.role, order=order, rate=rate,

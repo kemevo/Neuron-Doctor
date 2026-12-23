@@ -366,6 +366,18 @@ class Store:
         close()
         return snaps, places
 
+    def meta_snapshots(self, netuid: int, start: int, end: int) -> list[SubnetSnapshot]:
+        """Snapshots in [start, end] with their subnet-level fields only (no neurons)."""
+        out = []
+        for (meta_json,) in self._conn.execute(
+            "SELECT meta_json FROM snapshots WHERE netuid = ? AND block >= ? AND block <= ? "
+            "ORDER BY block", (netuid, start, end),
+        ):
+            meta = json.loads(meta_json)
+            meta.pop("neurons", None)
+            out.append(SubnetSnapshot(**{**meta, "neurons": []}))
+        return out
+
     def iter_snapshots(
         self, netuid: int, start: int | None = None, end: int | None = None
     ) -> Iterator[SubnetSnapshot]:
