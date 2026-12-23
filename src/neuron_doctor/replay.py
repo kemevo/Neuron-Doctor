@@ -53,6 +53,10 @@ class ReplayResult:
     lead_hours_upper: list[float] = field(default_factory=list)
     unnecessary_alerts: int = 0
     judged_warnings: int = 0
+    # The same, counting each warning incident once: an opened warning and its
+    # escalation to critical are one incident, not two alerts.
+    unnecessary_incidents: int = 0
+    judged_incidents: int = 0
     hotkey_weeks: float = 0.0
 
     @property
@@ -74,6 +78,12 @@ class ReplayResult:
         if self.hotkey_weeks <= 0:
             return None
         return self.unnecessary_alerts / self.hotkey_weeks
+
+    @property
+    def incident_precision(self) -> float | None:
+        if not self.judged_incidents:
+            return None
+        return 1 - self.unnecessary_incidents / self.judged_incidents
 
     @property
     def precision(self) -> float | None:
@@ -110,6 +120,9 @@ class ReplayResult:
             "eviction_warnings_judged": self.judged_warnings,
             "unnecessary_warnings": self.unnecessary_alerts,
             "warning_precision": r(self.precision),
+            "eviction_incidents_judged": self.judged_incidents,
+            "unnecessary_incidents": self.unnecessary_incidents,
+            "incident_precision": r(self.incident_precision),
             "unnecessary_per_hotkey_week": r(self.unnecessary_per_hotkey_week),
             "alerts_opened_by_code": dict(sorted(opened.items())),
         }
@@ -147,6 +160,7 @@ def replay(
     watched_blocks: dict[str, int] = {}
     seen_count: dict[str, int] = {}
     warnings: dict[str, list[int]] = {}  # hotkey -> blocks where an eviction warning opened
+    incidents: dict[str, list[int]] = {}  # hotkey -> blocks where a warning incident opened
     # hotkey, last seen, gone by, reason it is excluded from scoring (None: scored)
     deregs: list[tuple[str, int, int, str | None]] = []
     immunity_end: set[tuple[str, int]] = set()  # scored ones whose immunity ran out between
@@ -205,6 +219,8 @@ def replay(
                 result.alerts.append(a)
                 if a.kind in {"open", "escalate"} and a.code == WARNING_CODE:
                     warnings.setdefault(hk, []).append(a.block)
+                if a.kind == "open" and a.code == WARNING_CODE:
+                    incidents.setdefault(hk, []).append(a.block)
             if snap.by_hotkey(hk) is not None and prev is not None:
                 watched_blocks[hk] = watched_blocks.get(hk, 0) + (snap.block - prev.block)
         prev = snap
@@ -242,8 +258,20 @@ def replay(
             result.judged_warnings += 1
             if not any(b <= g <= b + horizon for g in gone_at.get(hk, [])):
                 result.unnecessary_alerts += 1
+    for hk, blocks in incidents.items():
+        for b in blocks:
+            if b + horizon > result.last_block:
+                continue
+            result.judged_incidents += 1
+            if not any(b <= g <= b + horizon for g in gone_at.get(hk, [])):
+                result.unnecessary_incidents += 1
     result.hotkey_weeks = sum(watched_blocks.values()) * BLOCK_SECONDS / (7 * 86400)
     return result
+
+
+def _ratio(summaries: list[dict], judged: str, bad: str) -> float | None:
+    j = sum(s.get(judged) or 0 for s in summaries)
+    return (j - sum(s.get(bad) or 0 for s in summaries)) / j if j else None
 
 
 def accuracy_report(summaries: list[dict]) -> dict:
@@ -266,6 +294,10 @@ def accuracy_report(summaries: list[dict]) -> dict:
             "warned": warned,
             "recall": warned / scored if scored else None,
             "unnecessary_per_hotkey_week_max": max(unneeded, default=0.0),
+            "precision_alerts": _ratio(summaries, "eviction_warnings_judged",
+                                       "unnecessary_warnings"),
+            "precision_incidents": _ratio(summaries, "eviction_incidents_judged",
+                                          "unnecessary_incidents"),
         },
         "subnets": summaries,
         "method": [
@@ -280,6 +312,11 @@ def accuracy_report(summaries: list[dict]) -> dict:
             "had the hotkey, and to the first one without it.",
             "Unneeded: an eviction warning whose hotkey was still registered 48 hours later, "
             "per hotkey-week watched.",
+            "Precision is given two ways. Per alert: every eviction warning sent, an "
+            "escalation to critical counted as its own alert. Per incident: each warning "
+            "counted once from when it opens, escalation included. Either is right when the "
+            "hotkey was deregistered within 48 hours. A hotkey that registers again later is "
+            "a new incident.",
             "The time estimate uses the last three days' registration rate; registrations "
             "come in bursts, so a neuron can go sooner or later than estimated.",
         ],

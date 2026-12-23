@@ -66,6 +66,9 @@ def test_replay_warns_before_dark_miners_are_evicted():
     assert s["deregistrations_evaluated"] > 0
     assert res.recall is not None and res.recall >= 0.8
     assert s["median_lead_hours"] is not None and s["median_lead_hours"] > 0
+    # An escalation is a second alert but not a second incident.
+    assert s["eviction_incidents_judged"] <= s["eviction_warnings_judged"]
+    assert s["unnecessary_incidents"] <= s["unnecessary_warnings"]
 
 
 def test_replay_is_reproducible():

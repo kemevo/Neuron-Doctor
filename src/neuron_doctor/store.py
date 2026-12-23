@@ -308,6 +308,34 @@ class Store:
             return None
         return self._build(row["id"], row["meta_json"])
 
+    def light_snapshots(self, netuid: int, start: int, end: int) -> list[SubnetSnapshot]:
+        """Every snapshot in [start, end] with only the neuron fields the timeline uses.
+
+        One query instead of one per snapshot, and no stake or consensus
+        columns. Fields that are not read are zero, so these snapshots are for
+        the timeline (identity, registration, immunity, emission, incentive,
+        incoming weights, axon and the eviction order) and nothing else.
+        """
+        rows = self._conn.execute(
+            "SELECT s.id, s.meta_json, n.uid, n.hotkey, n.coldkey, n.validator_permit, "
+            "n.block_at_registration, n.incentive, n.emission_rao, n.axon, n.w_in_count "
+            "FROM snapshots s JOIN neurons n ON n.snapshot_id = s.id "
+            "WHERE s.netuid = ? AND s.block >= ? AND s.block <= ? ORDER BY s.block, n.uid",
+            (netuid, start, end),
+        )
+        out: list[SubnetSnapshot] = []
+        current_id = None
+        for r in rows:
+            if r[0] != current_id:
+                current_id = r[0]
+                meta = json.loads(r[1])
+                meta["neurons"] = []
+                out.append(SubnetSnapshot(**meta))
+            out[-1].neurons.append(NeuronRecord(
+                r[2], r[3], r[4], True, bool(r[5]), 0, r[6], 0.0, 0.0, 0.0, r[7], 0.0, 0.0,
+                r[8], 0, 0, 0, r[9], None, r[10], None))
+        return out
+
     def iter_snapshots(
         self, netuid: int, start: int | None = None, end: int | None = None
     ) -> Iterator[SubnetSnapshot]:

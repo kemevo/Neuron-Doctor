@@ -68,6 +68,12 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     history = store.sample(netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)
     d = diagnose(snap, hotkey, history)
     h = d.health
+    risk = eviction_risk(h)
+    targets = []
+    if risk["level"] in ("critical", "warn") and snap.by_hotkey(hotkey) is not None:
+        rate = store.registrations_per_day(netuid, snap.block)
+        targets = simulate(snap, hotkey, rate, emission_changes=(0.0,), rate_changes=(0.0,),
+                           safe_ranks=(5, 10, 20)).targets
     return {
         "netuid": netuid,
         "hotkey": hotkey,
@@ -76,14 +82,111 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
         "role": h.role,
         "uid": h.uid,
         "score": h.score,
+        "operational_score": operational_score(h),
+        "eviction_risk": risk,
         "worst": h.worst,
         "headline": d.headline,
         "metrics": h.metrics,
         "findings": [asdict(f) for f in h.findings],
         "causes": [{**asdict(c), "confidence": c.confidence} for c in d.causes],
+        "actions": recommended_actions(d, risk, targets),
         "own_change_pct": d.own_change_pct,
         "subnet_change_pct": d.subnet_change_pct,
     }
+
+
+# Findings about the eviction line, not about how the neuron runs.
+LINE_CODES = {"EVICTION_RISK", "IMMUNITY_ENDING"}
+
+
+def operational_score(h) -> int:
+    """Health of the neuron itself: the score without eviction-line findings.
+
+    A miner can run correctly and still be next in line, because the line is
+    decided by emission relative to everyone else. The overall ``score`` mixes
+    both; this one leaves the line out so the two can be shown apart.
+    """
+    from .health import SCORE_PENALTY
+
+    return max(0, 100 - sum(SCORE_PENALTY[f.severity] for f in h.findings
+                            if f.code not in LINE_CODES))
+
+
+def eviction_risk(h) -> dict[str, Any]:
+    """Where the neuron stands in the eviction line, as one level.
+
+    critical / warn: an eviction warning is open with that severity;
+    watch: in the first tenth of the line without a warning;
+    low: further back; immune: still protected; none: not registered.
+    """
+    m = h.metrics or {}
+    f = next((f for f in h.findings if f.code == "EVICTION_RISK"), None)
+    rank, cands = m.get("eviction_rank"), m.get("eviction_candidates")
+    if h.uid is None:
+        level = "none"
+    elif f is not None:
+        level = f.severity if f.severity in ("critical", "warn") else "watch"
+    elif not rank:
+        level = "immune"
+    elif cands and rank <= max(3, cands // 10):
+        level = "watch"
+    else:
+        level = "low"
+    return {"level": level, "rank": rank, "candidates": cands,
+            "eta_hours": m.get("eviction_eta_hours"),
+            "reason": f.title if f is not None else None}
+
+
+def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
+    """One ordered list of what to do, joining the causes and the eviction line.
+
+    Each cause keeps its own fix; this puts them in order and explains how
+    they relate, so "nothing to fix on your side" and "raise emission" are not
+    read as contradicting each other.
+    """
+    actions: list[dict[str, Any]] = []
+    codes = {c.code for c in d.causes}
+    if risk["level"] in ("critical", "warn"):
+        where = f"number {risk['rank']} of {risk['candidates']} in the eviction line"
+        if risk.get("eta_hours") is not None:
+            where += f", about {risk['eta_hours']} h at the recent registration rate"
+        steps = [f"outside the first {t.places}: emission +{max(t.change_pct, 0.1):.1f}%"
+                 for t in targets if not t.already and t.change_pct is not None]
+        zero = [t.places for t in targets if not t.already and t.change_pct is None
+                and t.emission_rao is not None]
+        text = (f"It is {where}. The line is ordered by emission, so earning more is what "
+                "moves it back.")
+        if steps:
+            text += " With everyone else unchanged: " + "; ".join(steps) + "."
+        elif zero:
+            text += (f" It earns nothing now; any emission above zero would put it outside the "
+                     f"first {max(zero)}, with everyone else unchanged.")
+        if codes - {"LOWEST_EMISSION_NOT_IMMUNE", "SUBNET_WIDE_DROP"}:
+            text += " The causes below are why it earns too little."
+        actions.append({"priority": len(actions) + 1, "kind": "eviction",
+                        "severity": risk["level"],
+                        "title": "Get out of the front of the eviction line",
+                        "text": text})
+    for c in d.causes:
+        if c.code in ("LOWEST_EMISSION_NOT_IMMUNE",):
+            continue  # covered by the eviction action above
+        if c.code == "SUBNET_WIDE_DROP":
+            text = ("The recent emission drop is subnet-wide, so there is no sign of a fault "
+                    "in this miner from it.")
+            if risk["level"] in ("critical", "warn"):
+                text += " The eviction risk above still holds: it depends on emission compared " \
+                        "with the other neurons, not on the drop itself."
+            actions.append({"priority": len(actions) + 1, "kind": "context", "severity": "info",
+                            "title": c.title, "text": text})
+            continue
+        actions.append({"priority": len(actions) + 1, "kind": "fix",
+                        "severity": "critical" if c.confidence == "high" else "warn",
+                        "title": c.title, "text": c.fix, "code": c.code})
+    if not actions and not codes:
+        actions.append({"priority": 1, "kind": "none", "severity": "ok",
+                        "title": "Nothing needs action",
+                        "text": "No cause stands out in the recorded data."})
+    return actions
 
 
 def eviction_line(store: Store, netuid: int, top: int = 10) -> dict[str, Any]:
@@ -117,45 +220,52 @@ def eviction_line(store: Store, netuid: int, top: int = 10) -> dict[str, Any]:
 
 
 def examples(store: Store) -> dict[str, Any]:
-    """One real miner per state (healthy, at risk, critical) from the latest snapshots.
+    """One real miner per eviction state (healthy, at risk, critical), live.
 
-    Lets a visitor try the diagnosis without knowing a hotkey. Every pick is a
-    live registered miner; a state with no match on any recorded subnet is None.
+    Lets a visitor try the diagnosis without knowing a hotkey. Picks come from
+    the latest snapshots and are matched on the eviction warning itself:
+    critical = a critical eviction warning; at risk = an eviction warning that
+    is not critical; healthy = no finding at all and far back in the line.
+    Only miners (no validator permit) are picked. A state with no match on any
+    recorded subnet is None, and the front end falls back to the recorded
+    incident, labelled as recorded.
     """
     from .health import check
 
     picks: dict[str, Any] = {"healthy": None, "at_risk": None, "critical": None}
 
-    def entry(snap, n, report, rate):
+    def entry(snap, n, report):
         m = report.metrics
+        risk = eviction_risk(report)
         return {"netuid": snap.netuid, "name": snap.name, "hotkey": n.hotkey, "uid": n.uid,
-                "score": report.score, "worst": report.worst,
+                "role": "miner", "score": report.score, "worst": report.worst,
+                "operational_score": operational_score(report), "eviction_risk": risk["level"],
                 "rank": m.get("eviction_rank"), "candidates": m.get("eviction_candidates"),
-                "eta_hours": m.get("eviction_eta_hours"), **_freshness(snap)}
+                "eta_hours": m.get("eviction_eta_hours"), "live": True, **_freshness(snap)}
 
     for netuid in store.netuids():
         snap = store.latest(netuid)
         if snap is None or not snap.is_full:
             continue
         rate = store.registrations_per_day(netuid, snap.block)
-        order = eviction_order(snap)
+        order = [n for n in eviction_order(snap) if not n.validator_permit]
 
         def first(cands, test, snap=snap, order=order, rate=rate):
             for n in cands:
                 r = check(snap, n.hotkey, order=order, rate=rate)
                 if test(r):
-                    return entry(snap, n, r, rate)
+                    return entry(snap, n, r)
             return None
 
         if picks["critical"] is None:
-            picks["critical"] = first(order[:3], lambda r: r.worst == "critical")
+            picks["critical"] = first(order[:3], lambda r: eviction_risk(r)["level"] == "critical")
         if picks["at_risk"] is None:
-            picks["at_risk"] = first(order[4:25], lambda r: r.worst != "ok")
+            picks["at_risk"] = first(order[1:25], lambda r: eviction_risk(r)["level"] == "warn")
         if picks["healthy"] is None:
-            miners = sorted((n for n in snap.neurons if not n.validator_permit
-                             and n.w_in_count > 0), key=lambda n: -n.emission_rao)
-            mid = miners[len(miners) // 4:] or miners
-            picks["healthy"] = first(mid[:25], lambda r: r.worst == "ok")
+            back = order[len(order) // 2:]
+            back = sorted(back, key=lambda n: -n.emission_rao)[:25]
+            picks["healthy"] = first(back, lambda r: not r.findings
+                                     and eviction_risk(r)["level"] == "low")
         if all(picks.values()):
             break
     return picks
@@ -185,7 +295,7 @@ def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[
     if head is None:
         return {"error": f"no recorded data for subnet {netuid}"}
     start = head.block - int(days * 86400 / BLOCK_SECONDS)
-    snaps = store.sample(netuid, start, head.block, 100)
+    snaps = store.light_snapshots(netuid, start, head.block)
     return {"netuid": netuid, "hotkey": hotkey,
             "events": [asdict(e) for e in build_timeline(snaps, hotkey)]}
 

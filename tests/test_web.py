@@ -104,3 +104,21 @@ def test_examples_docs_redirect_and_csv(client, tmp_path):
     lines = csv.text.strip().splitlines()
     assert lines[0].startswith("netuid,") and lines[1].startswith("13,")
     assert "seen_once=2" in lines[1]
+
+
+def test_eviction_risk_is_shown_apart_from_health_with_labelled_evidence(client):
+    c, sim, snap = client
+    hk = eviction_order(snap)[0].hotkey
+    d = c.get(f"/api/diagnosis/{sim.netuid}/{hk}").json()
+    risk = d["eviction_risk"]
+    assert risk["rank"] == 1 and risk["level"] in ("critical", "warn", "watch")
+    assert d["operational_score"] >= d["score"]
+    if risk["level"] in ("critical", "warn"):
+        assert d["actions"][0]["kind"] == "eviction"
+        assert "number 1 of" in d["actions"][0]["text"]
+    for cause in d["causes"]:
+        for e in cause["evidence"]:
+            if e["reference"] is not None:
+                assert e["reference_kind"]
+            if e["what"] == "eviction rank":
+                assert e["reference_kind"] == "warning threshold"

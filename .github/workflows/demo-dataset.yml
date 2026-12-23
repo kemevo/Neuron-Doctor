@@ -39,7 +39,7 @@ jobs:
           --start-block "${{ inputs.start_block }}"
           --end-block "${{ inputs.end_block }}"
           --hotkey "${{ inputs.hotkey }}"
-          --story "A real miner on subnet ${{ inputs.netuid }}, recorded block by block until it was deregistered"
+          --story "A real miner on subnet ${{ inputs.netuid }}, recorded about every 20 minutes from public chain data until it was deregistered"
           --out "demo/${{ inputs.name }}"
       - name: Run the demo on it
         run: neuron-doctor demo --dataset "demo/${{ inputs.name }}"

@@ -230,7 +230,8 @@ def _print_causes(d) -> None:
         console.print(f"likely cause ({c.confidence}): {c.title}")
         console.print(f"          {c.explanation}")
         for e in c.evidence:
-            ref = f" (before: {e.reference})" if e.reference is not None else ""
+            ref = (f" ({e.reference_kind}: {e.reference})"
+                   if e.reference is not None else "")
             console.print(f"          evidence: {e.what} = {e.value}{ref} at block {e.block}")
         console.print(f"          fix: {c.fix}")
 
@@ -704,6 +705,10 @@ def export_replay(
         if netuid is None or not hotkey:
             console.print("[red]give --netuid and --hotkey (the dataset has no notes)[/red]")
             raise typer.Exit(2)
+        blocks = store.blocks(netuid, None, None)
+        notes = {**notes, "snapshots": len(blocks),
+                 "first_block": blocks[0] if blocks else None,
+                 "last_block": blocks[-1] if blocks else None}
         data = service.incident_frames(store.iter_snapshots(netuid), hotkey, notes)
     out.write_text(json.dumps(data), encoding="utf-8")
     console.print(f"wrote {len(data['frames'])} frames and {len(data['alerts'])} alerts to {out}")

@@ -27,10 +27,24 @@ SUBNET_WIDE_RATIO = 0.5  # the subnet fell at least half as much as you: subnet-
 
 @dataclass
 class Evidence:
+    """One measured value behind a cause.
+
+    ``reference`` is what the value is compared with, and ``reference_kind``
+    says what that is: an earlier value of the same thing ("before"), the
+    alert threshold ("threshold"), the subnet's median ("subnet median") or
+    another named comparison. Front ends must label it with the kind, never
+    assume it is an earlier value.
+    """
+
     what: str
     block: int
     value: Any
     reference: Any = None
+    reference_kind: str | None = None
+
+    def __post_init__(self):
+        if self.reference is not None and self.reference_kind is None:
+            self.reference_kind = "before"
 
 
 @dataclass
@@ -235,7 +249,8 @@ def diagnose(
         if "WEIGHTS_INACTIVE" in findings or "WEIGHTS_STALE" in findings:
             f = findings.get("WEIGHTS_INACTIVE") or findings["WEIGHTS_STALE"]
             ev = [Evidence("blocks since last weights", snap.block, f.evidence["blocks_since"],
-                           f.evidence.get("activity_cutoff") or f.evidence.get("threshold"))]
+                           f.evidence.get("activity_cutoff") or f.evidence.get("threshold"),
+                           "limit")]
             if own_change is not None and own_change < -20:
                 ev.append(Evidence("own emission change %", snap.block, round(own_change, 1)))
             if n.vtrust is not None and own_base and own_base[-1].vtrust is not None \
@@ -258,7 +273,7 @@ def diagnose(
                 "VTrust measures how well your weights match consensus.",
                 "Run the subnet's current validator release and check your scoring inputs.",
                 [Evidence("vtrust", snap.block, f.evidence["vtrust"],
-                          f.evidence["validator_median"])],
+                          f.evidence["validator_median"], "validator median")],
             ))
         if "NO_VALIDATOR_PERMIT" in findings:
             permitted = [v.total_stake_rao for v in snap.neurons if v.validator_permit]
@@ -268,7 +283,7 @@ def diagnose(
                 "Only the top-staked neurons get a permit; without one your weights do not count.",
                 "Add stake (or attract delegation) above the lowest permitted validator.",
                 [Evidence("your stake (rao)", snap.block, n.total_stake_rao,
-                          min(permitted) if permitted else None)],
+                          min(permitted) if permitted else None, "lowest stake with a permit")],
             ))
 
     # 5. Re-registered: same hotkey, new registration (it was evicted and came back).
@@ -289,19 +304,21 @@ def diagnose(
         at_immunity_end = "rank_when_immunity_ends" in f.evidence
         if at_immunity_end:
             ev = [Evidence("eviction rank when immunity ends", snap.block,
-                           f.evidence["rank_when_immunity_ends"], f.evidence.get("threshold_rank")),
+                           f.evidence["rank_when_immunity_ends"], f.evidence.get("threshold_rank"),
+                           "warning threshold"),
                   Evidence("blocks of immunity left", snap.block,
                            f.evidence.get("immunity_blocks_left"))]
         else:
             ev = [Evidence("eviction rank", snap.block, f.evidence.get("rank"),
-                           f.evidence.get("threshold_rank"))]
+                           f.evidence.get("threshold_rank"), "warning threshold")]
         if not at_immunity_end and (
             snap.block - n.block_at_registration - snap.immunity_period < _blocks(48)
         ):
             ev.append(Evidence("blocks since immunity ended", snap.block,
                                snap.block - n.block_at_registration - snap.immunity_period))
         if f.evidence.get("eta_hours") is not None:
-            ev.append(Evidence("estimated hours to eviction", snap.block, f.evidence["eta_hours"]))
+            ev.append(Evidence("estimated hours to eviction", snap.block, f.evidence["eta_hours"],
+                               f.evidence.get("threshold_hours"), "warning threshold"))
         causes.append(Cause(
             "LOWEST_EMISSION_NOT_IMMUNE",
             "Lowest emission among neurons that can be evicted"

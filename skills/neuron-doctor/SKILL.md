@@ -38,3 +38,10 @@ Without MCP, the CLI gives the same answers: `neuron-doctor check`, `xray`,
    Say "about".
 5. Simulations hold everything else as it is now; say that when you quote one.
 6. On commit-reveal subnets, on-chain weights lag the validators' real scores.
+7. `check_neuron` gives `actions` in priority order: follow that order rather
+   than quoting each cause's fix on its own.
+8. Keep `eviction_risk` apart from `operational_score`: a miner can run fine
+   and still be next in line, because the line is ordered by emission.
+9. An evidence `reference` is labelled by `reference_kind` ("before",
+   "warning threshold", "validator median"...). Say which it is; a threshold is
+   not an earlier value.

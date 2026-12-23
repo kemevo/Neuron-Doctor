@@ -1,7 +1,7 @@
 /* Neuron Doctor: one stylesheet, no external fonts or code (CSP: style-src 'self'). */
 :root {
   --bg: #080d16; --surface: #111827; --surface-2: #0d1422; --line: #1f2a3a; --line-2: #2a3748;
-  --fg: #e6ebf2; --muted: #93a1b5; --faint: #66748a;
+  --fg: #e6ebf2; --muted: #a3b0c2; --faint: #8190a6;
   --accent: #2dd4bf; --accent-ink: #04211d; --accent-2: #60a5fa;
   --ok: #22c55e; --warn: #f59e0b; --bad: #f43f5e;
   --ok-bg: rgba(34,197,94,.12); --warn-bg: rgba(245,158,11,.12); --bad-bg: rgba(244,63,94,.12);
@@ -230,3 +230,13 @@ pre { background: var(--surface-2); border: 1px solid var(--line); padding: 14px
   .log li { flex-direction: column; gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+.risk { font: 700 28px/1.2 var(--mono); text-transform: uppercase; letter-spacing: -.01em; margin: 6px 0; }
+.risk.critical { color: var(--bad); } .risk.warn { color: var(--warn); } .risk.ok { color: var(--ok); }
+.card.row { flex-wrap: nowrap; gap: 18px; }
+@media (max-width: 560px) { .card.row { flex-wrap: wrap; } }
+.actions { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.action { border: 1px solid var(--line); border-left: 3px solid var(--accent-2); border-radius: 12px; padding: 12px 16px; background: var(--surface); }
+.action.critical { border-left-color: var(--bad); } .action.warn { border-left-color: var(--warn); }
+.action.info { border-left-color: var(--line-2); } .action.ok { border-left-color: var(--ok); }
+.action p { margin: 6px 0 0; }
+svg.chart text.lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }

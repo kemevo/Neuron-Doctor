@@ -78,7 +78,8 @@ neuron-doctor demo --dataset sn102-eviction.sqlite.gz
 ```
 
 The dataset (from the `demo-data` release) holds two days of subnet 102,
-block by block, until one real miner was deregistered. The demo replays it:
+150 snapshots about 20 minutes apart, until one real miner was deregistered.
+The replay on the website is built from this same file. The demo replays it:
 the alerts the engine sends, the incident timeline, the diagnosis at the first
 warning, and how long before the deregistration each warning came. The
 `demo-dataset` workflow rebuilds the file from public chain data, so anyone can
