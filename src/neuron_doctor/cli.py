@@ -743,5 +743,62 @@ def web_cmd(
     uvicorn.run(app_, host=host, port=port, proxy_headers=True, log_level="warning")
 
 
+prospective_app = typer.Typer(help="Log eviction warnings as they happen and score them later.")
+app.add_typer(prospective_app, name="prospective")
+
+
+def _commit() -> str:
+    import os
+    import subprocess
+
+    env = os.environ.get("NEURON_DOCTOR_COMMIT")
+    if env and env != "unknown":
+        return env
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+@prospective_app.command("run")
+def prospective_run(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="The collector's database."),
+    out: Path = typer.Option("data/prospective", help="Folder for manifest.json and log.jsonl."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
+    every: float = typer.Option(60.0, help="Seconds between looks for new snapshots."),
+    once: bool = typer.Option(False, help="Process what is there and stop."),
+) -> None:
+    """Follow new snapshots with the engine frozen at this commit; log, never notify."""
+    from .prospective import Recorder
+
+    commit = _commit()
+    if commit == "unknown":
+        console.print("[red]cannot tell which commit this is; the rules must be pinned[/red]")
+        raise typer.Exit(2)
+    with Store(db, read_only=True) as store:
+        netuids = netuid or store.netuids()
+    rec = Recorder(str(db), str(out), netuids, commit)
+    if once:
+        rec.start()
+        console.print(f"processed {rec.poll()} snapshots")
+        return
+    rec.run(every)
+
+
+@prospective_app.command("score")
+def prospective_score(
+    out: Path = typer.Option("data/prospective", help="Folder with manifest.json and log.jsonl."),
+    write: Path = typer.Option(None, help="Also write the score here (JSON)."),
+) -> None:
+    """Match the logged warnings with the evictions logged after them."""
+    from .prospective import score
+
+    result = score(str(out))
+    if write is not None:
+        write.write_text(json.dumps(result), encoding="utf-8")
+    console.print_json(json.dumps(result))
+
+
 def main() -> None:  # pragma: no cover
     app()

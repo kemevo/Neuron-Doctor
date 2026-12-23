@@ -156,6 +156,86 @@ def _rate(window: deque, head: int) -> float:
     return len(seen) * BLOCKS_PER_DAY / (head - start)
 
 
+@dataclass
+class Evicted:
+    """A registration that ended between two snapshots."""
+
+    life: tuple[str, int]  # (hotkey, block_at_registration)
+    uid: int
+    last_seen: int  # block of the last snapshot that had it
+    gone_by: int  # block of the first snapshot without it
+    immunity_left: int  # blocks of immunity it had left when last seen
+    same_hotkey: bool  # the same hotkey registered again on the same UID
+
+
+@dataclass
+class Checked:
+    hotkey: str
+    life: tuple[str, int]  # (hotkey, -1) when not registered
+    report: object
+    alerts: list[Alert]
+
+
+class Stepper:
+    """One subnet's snapshots through the live alert engine, one at a time.
+
+    Only the past is visible at each step, exactly as live. ``replay`` scores a
+    recording with it; ``prospective`` logs its alerts as they happen.
+    """
+
+    def __init__(self, engine: AlertEngine | None = None, hotkeys: set[str] | None = None):
+        self.engine = engine or AlertEngine()
+        self.hotkeys = hotkeys
+        self.window: deque = deque()
+        self.recent: deque = deque(maxlen=2)
+        self.prev: SubnetSnapshot | None = None
+
+    def step(self, snap: SubnetSnapshot) -> tuple[list[Evicted], list[Checked], list[Alert]]:
+        if self.prev is not None and snap.block <= self.prev.block:
+            raise ValueError("snapshots must be in increasing block order")
+        prev = self.prev
+        self.window.append((snap.block,
+                            {(n.uid, n.block_at_registration) for n in snap.neurons}))
+        while self.window and self.window[0][0] < snap.block - HISTORY_WINDOW:
+            self.window.popleft()
+        self.recent.append(snap)
+
+        evicted: list[Evicted] = []
+        if prev is not None:
+            before = {n.uid: n for n in prev.neurons}
+            for n in snap.neurons:
+                old = before.get(n.uid)
+                # Evicted: the UID has a new hotkey, or the same hotkey registered
+                # again on it between the two snapshots (a new registration block).
+                if old is not None and (old.hotkey != n.hotkey
+                                        or old.block_at_registration != n.block_at_registration):
+                    evicted.append(Evicted(
+                        (old.hotkey, old.block_at_registration), n.uid, prev.block, snap.block,
+                        prev.immunity_period - (prev.block - old.block_at_registration),
+                        old.hotkey == n.hotkey))
+
+        engine = self.engine
+        order = eviction_order(snap)
+        rate = _rate(self.window, snap.block)
+        notices = engine.subnet_notice(snap, snap.collected_at)
+        suppressed = subnet_wide_problems(snap) | engine.subnet_problems(snap.netuid)
+        if self.hotkeys is None:
+            targets = {n.hotkey for n in snap.neurons} | {e.life[0] for e in evicted}
+        else:
+            targets = set(self.hotkeys)
+        checked: list[Checked] = []
+        for hk in sorted(targets):
+            report = check(snap, hk, order=order, rate=rate, history=list(self.recent))
+            if report.role == "validator" and self.hotkeys is None:
+                continue  # evaluation scores miner eviction warnings
+            me = snap.by_hotkey(hk)
+            life = (hk, me.block_at_registration) if me is not None else (hk, -1)
+            checked.append(Checked(hk, life, report,
+                                   list(engine.evaluate(report, snap.collected_at, suppressed))))
+        self.prev = snap
+        return evicted, checked, notices
+
+
 def replay(
     snapshots: Iterable[SubnetSnapshot],
     *,
@@ -164,11 +244,9 @@ def replay(
     horizon_hours: float = 48.0,
 ) -> ReplayResult:
     """Replay one subnet (snapshots in block order). ``hotkeys=None`` watches every miner."""
-    engine = engine or AlertEngine()
+    stepper = Stepper(engine, hotkeys)
     horizon = int(horizon_hours * 3600 / BLOCK_SECONDS)
     result: ReplayResult | None = None
-    window: deque = deque()
-    recent: deque = deque(maxlen=2)
     prev: SubnetSnapshot | None = None
     watched_blocks: dict[str, int] = {}
     # Everything below is kept per registration, (hotkey, block_at_registration):
@@ -186,69 +264,41 @@ def replay(
         if result is None:
             result = ReplayResult(snap.netuid, first_block=snap.block,
                                   horizon_hours=horizon_hours)
-        elif snap.block <= result.last_block:
-            raise ValueError("snapshots must be in increasing block order")
         result.snapshots += 1
         result.last_block = snap.block
+        evicted, checked, notices = stepper.step(snap)
 
-        window.append((snap.block, {(n.uid, n.block_at_registration) for n in snap.neurons}))
-        while window and window[0][0] < snap.block - HISTORY_WINDOW:
-            window.popleft()
-        recent.append(snap)
-
-        gone_now: set[str] = set()
-        if prev is not None:
-            before = {n.uid: n for n in prev.neurons}
-            for n in snap.neurons:
-                old = before.get(n.uid)
-                # Evicted: the UID has a new hotkey, or the same hotkey registered
-                # again on it between the two snapshots (a new registration block).
-                if old is not None and (old.hotkey != n.hotkey
-                                        or old.block_at_registration != n.block_at_registration):
-                    life = (old.hotkey, old.block_at_registration)
-                    left = prev.immunity_period - (prev.block - old.block_at_registration)
-                    # Scored: seen for at least two snapshots in this registration,
-                    # and past immunity when last seen, or with immunity running out
-                    # before the next snapshot (the tool warns ahead of that too).
-                    immune = left > snap.block - prev.block
-                    why = ("seen_in_fewer_than_two_snapshots" if seen_count.get(life, 0) < 2
-                           else "still_immune_after_the_next_snapshot" if immune else None)
-                    old_why = ("seen_in_fewer_than_two_snapshots"
-                               if seen_by_hotkey.get(old.hotkey, 0) < 2
-                               else "still_immune_after_the_next_snapshot" if immune else None)
-                    if why is None and left > 0:
-                        immunity_end.add((life, prev.block))
-                    deregs.append((life, prev.block, snap.block, why, old_why))
-                    gone_now.add(old.hotkey)
-                    if old.hotkey == n.hotkey:
-                        result.same_hotkey_reregistrations += 1
+        for e in evicted:
+            # Scored: seen for at least two snapshots in this registration, and past
+            # immunity when last seen, or with immunity running out before the next
+            # snapshot (the tool warns ahead of that too).
+            immune = e.immunity_left > e.gone_by - e.last_seen
+            why = ("seen_in_fewer_than_two_snapshots" if seen_count.get(e.life, 0) < 2
+                   else "still_immune_after_the_next_snapshot" if immune else None)
+            old_why = ("seen_in_fewer_than_two_snapshots"
+                       if seen_by_hotkey.get(e.life[0], 0) < 2
+                       else "still_immune_after_the_next_snapshot" if immune else None)
+            if why is None and e.immunity_left > 0:
+                immunity_end.add((e.life, e.last_seen))
+            deregs.append((e.life, e.last_seen, e.gone_by, why, old_why))
+            if e.same_hotkey:
+                result.same_hotkey_reregistrations += 1
         for n in snap.neurons:
             life = (n.hotkey, n.block_at_registration)
             seen_count[life] = seen_count.get(life, 0) + 1
             seen_by_hotkey[n.hotkey] = seen_by_hotkey.get(n.hotkey, 0) + 1
 
-        order = eviction_order(snap)
-        rate = _rate(window, snap.block)
-        result.alerts.extend(engine.subnet_notice(snap, snap.collected_at))
-        suppressed = subnet_wide_problems(snap) | engine.subnet_problems(snap.netuid)
-        if hotkeys is None:
-            targets = {n.hotkey for n in snap.neurons} | gone_now
-        else:
-            targets = set(hotkeys)
-        for hk in sorted(targets):
-            report = check(snap, hk, order=order, rate=rate, history=list(recent))
-            if report.role == "validator" and hotkeys is None:
-                continue  # evaluation scores miner eviction warnings
-            me = snap.by_hotkey(hk)
-            life = (hk, me.block_at_registration) if me is not None else (hk, -1)
-            for a in engine.evaluate(report, snap.collected_at, suppressed):
+        result.alerts.extend(notices)
+        for c in checked:
+            for a in c.alerts:
                 result.alerts.append(a)
                 if a.kind in {"open", "escalate"} and a.code == WARNING_CODE:
-                    warnings.setdefault(life, []).append(a.block)
+                    warnings.setdefault(c.life, []).append(a.block)
                 if a.kind == "open" and a.code == WARNING_CODE:
-                    incidents.setdefault(life, []).append(a.block)
-            if snap.by_hotkey(hk) is not None and prev is not None:
-                watched_blocks[hk] = watched_blocks.get(hk, 0) + (snap.block - prev.block)
+                    incidents.setdefault(c.life, []).append(a.block)
+            if c.life[1] != -1 and prev is not None:
+                gap = snap.block - prev.block
+                watched_blocks[c.hotkey] = watched_blocks.get(c.hotkey, 0) + gap
         prev = snap
 
     if result is None:

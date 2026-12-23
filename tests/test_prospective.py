@@ -1,0 +1,70 @@
+"""Prospective log: written as snapshots arrive, frozen rules, tamper-evident, scored later."""
+
+import json
+
+import pytest
+
+from neuron_doctor.fake import SimulatedSubnet
+from neuron_doctor.prospective import Recorder, read_log, score
+from neuron_doctor.replay import replay
+from neuron_doctor.store import Store
+
+
+def _sim():
+    sim = SimulatedSubnet(seed=7, registrations_every=300, immunity_period=1000,
+                          decay_blocks=1200)
+    sim.make_dark(12, sim.start_block + 3000)
+    sim.make_dark(20, sim.start_block + 6000)
+    return sim
+
+
+def test_log_scores_like_the_replay_and_survives_a_restart(tmp_path):
+    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        store.save(sim.snapshot())  # the start: everything after it is "unseen"
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    for i in range(150):
+        sim.advance(100)
+        with Store(db) as store:
+            store.save(sim.snapshot())
+        if i == 70:  # restart halfway: state is rebuilt, nothing logged twice
+            rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+            rec.start()
+        rec.poll()
+    recs, intact = read_log(out / "log.jsonl")
+    assert intact
+    assert len([r for r in recs if r["type"] == "snapshot"]) == 150
+    s = score(str(out))
+    assert s["totals"]["evaluated"] > 0 and s["totals"]["recall"] >= 0.8
+    # Same engine over the same snapshots: same warnings as the replay.
+    with Store(db) as store:
+        snaps = list(store.iter_snapshots(sim.netuid))
+    res = replay(snaps)
+    opened = sorted((a.hotkey, a.block) for a in res.alerts
+                    if a.code == "EVICTION_RISK" and a.kind == "open" and a.block > snaps[0].block)
+    logged = sorted((r["hotkey"], r["block"]) for r in recs
+                    if r["type"] == "warning" and r["kind"] == "open")
+    assert logged == opened
+
+
+def test_frozen_rules_and_a_broken_chain_are_caught(tmp_path):
+    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        for _ in range(5):
+            store.save(sim.snapshot())
+            sim.advance(100)
+    Recorder(str(db), str(out), [sim.netuid], "abc123").start()
+    with pytest.raises(SystemExit):
+        Recorder(str(db), str(out), [sim.netuid], "other").start()
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    with Store(db) as store:
+        store.save(sim.snapshot())
+    rec.poll()
+    lines = (out / "log.jsonl").read_text().splitlines()
+    first = json.loads(lines[0])
+    first["block"] += 1
+    lines[0] = json.dumps(first)
+    (out / "log.jsonl").write_text("\n".join(lines) + "\n")
+    assert read_log(out / "log.jsonl")[1] is False

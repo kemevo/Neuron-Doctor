@@ -83,6 +83,33 @@ services:
     cpus: 0.5
     logging: *logging
 
+  prospective:
+    # Prospective validation: a frozen copy of the engine follows new snapshots and
+    # logs every eviction warning when it is made (data/prospective/log.jsonl). It
+    # sends nothing. The image is built once from a pinned commit and tagged
+    # neuron-doctor:prospective, so later deploys of the app do not change it:
+    #   git checkout <commit> && docker build --build-arg COMMIT=<commit> \
+    #     -t neuron-doctor:prospective . && git checkout main
+    image: neuron-doctor:prospective
+    container_name: neuron-doctor-prospective
+    profiles: ["prospective"]
+    restart: unless-stopped
+    command: ["prospective", "run", "--db", "/data/neuron-doctor.sqlite",
+              "--out", "/data/prospective", "--every", "120"]
+    volumes:
+      - ./data:/data
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    mem_limit: 384m
+    cpus: 0.25
+    logging: *logging
+
   tunnel:
     # Cloudflare Tunnel: outbound only, no port opens on the server. The tunnel
     # and its public hostname (pointing at http://web:8080) are set up in the

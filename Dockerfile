@@ -1,6 +1,9 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+# The git commit the image was built from (docker build --build-arg COMMIT=$(git rev-parse HEAD)).
+ARG COMMIT=unknown
+ENV NEURON_DOCTOR_COMMIT=$COMMIT
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
