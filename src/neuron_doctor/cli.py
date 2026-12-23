@@ -501,9 +501,11 @@ def demo_cmd(
         for e in build_timeline(list(store.iter_snapshots(netuid)), hotkey):
             console.print(f"{when(e.at)}  {e.kind:22} {json.dumps(e.detail)}")
 
-        first = next((a for a in mine if a.kind == "open" and a.code != "NOT_REGISTERED"), None)
+        opened = [a for a in mine if a.kind == "open" and a.code != "NOT_REGISTERED"]
+        first_any = opened[0] if opened else None
+        first = next((a for a in opened if a.code == "EVICTION_RISK"), first_any)
         if first is not None:
-            console.rule(f"Diagnosis at the first warning (block {first.block})")
+            console.rule(f"Diagnosis at the first {first.code} alert (block {first.block})")
             snap = store.latest(netuid, at_or_before=first.block)
             history = list(
                 store.iter_snapshots(netuid, snap.block - HISTORY_WINDOW, snap.block)
@@ -511,8 +513,18 @@ def demo_cmd(
             _print_report(check(snap, hotkey, history=history))
             evicted = [a for a in mine if a.code == "NOT_REGISTERED" and a.kind == "open"]
             if evicted:
-                lead = (evicted[0].at - first.at) / 3600
-                console.print(f"\n[bold]warned {lead:.1f} h before the deregistration[/bold]")
+                gone = evicted[0].at
+                console.print()
+                if first_any is not first:
+                    hours = (gone - first_any.at) / 3600
+                    console.print(
+                        f"[bold]first problem ({first_any.code}) flagged {hours:.1f} h "
+                        f"before the deregistration[/bold]"
+                    )
+                console.print(
+                    f"[bold]{first.code} warning sent {(gone - first.at) / 3600:.1f} h "
+                    f"before the deregistration[/bold]"
+                )
 
         console.rule("Score over the whole recording, all hotkeys")
         console.print_json(json.dumps(replay(store.iter_snapshots(netuid)).summary()))
