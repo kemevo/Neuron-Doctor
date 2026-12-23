@@ -296,6 +296,11 @@ class Store:
         ).fetchone()[0]
         return n * bpd / (head - start)
 
+    def latest_block(self, netuid: int) -> int | None:
+        return self._conn.execute(
+            "SELECT MAX(block) FROM snapshots WHERE netuid = ?", (netuid,)
+        ).fetchone()[0]
+
     def latest(self, netuid: int, at_or_before: int | None = None) -> SubnetSnapshot | None:
         sql = "SELECT id, meta_json FROM snapshots WHERE netuid = ?"
         args: list = [netuid]
@@ -308,33 +313,58 @@ class Store:
             return None
         return self._build(row["id"], row["meta_json"])
 
-    def light_snapshots(self, netuid: int, start: int, end: int) -> list[SubnetSnapshot]:
-        """Every snapshot in [start, end] with only the neuron fields the timeline uses.
+    def timeline_snapshots(
+        self, netuid: int, hotkey: str, start: int, end: int
+    ) -> tuple[list[SubnetSnapshot], dict[int, tuple[int | None, int]]]:
+        """What the timeline needs for one hotkey, in one query.
 
-        One query instead of one per snapshot, and no stake or consensus
-        columns. Fields that are not read are zero, so these snapshots are for
-        the timeline (identity, registration, immunity, emission, incentive,
-        incoming weights, axon and the eviction order) and nothing else.
+        Returns every snapshot in [start, end] holding only that hotkey's
+        neuron (or none when it is not registered), and the hotkey's place in
+        the eviction line at each block as ``{block: (place, candidates)}``.
+        The place is worked out on plain tuples with the same rule as
+        ``risk.eviction_order``, so no other neuron objects are built.
         """
-        rows = self._conn.execute(
-            "SELECT s.id, s.meta_json, n.uid, n.hotkey, n.coldkey, n.validator_permit, "
+        cur = self._conn.cursor()
+        cur.row_factory = None  # plain tuples: much cheaper than sqlite3.Row here
+        metas = dict(cur.execute(
+            "SELECT id, meta_json FROM snapshots WHERE netuid = ? AND block >= ? AND block <= ?",
+            (netuid, start, end),
+        ).fetchall())
+        rows = cur.execute(
+            "SELECT s.id, NULL, n.uid, n.hotkey, n.coldkey, n.validator_permit, "
             "n.block_at_registration, n.incentive, n.emission_rao, n.axon, n.w_in_count "
             "FROM snapshots s JOIN neurons n ON n.snapshot_id = s.id "
-            "WHERE s.netuid = ? AND s.block >= ? AND s.block <= ? ORDER BY s.block, n.uid",
+            "WHERE s.netuid = ? AND s.block >= ? AND s.block <= ? ORDER BY s.block",
             (netuid, start, end),
         )
-        out: list[SubnetSnapshot] = []
-        current_id = None
+        snaps: list[SubnetSnapshot] = []
+        places: dict[int, tuple[int | None, int]] = {}
+        group: list = []
+        meta: dict | None = None
+        current = None
+
+        def close():
+            if meta is None:
+                return
+            snap = SubnetSnapshot(**{**meta, "neurons": []})
+            me = next((r for r in group if r[3] == hotkey), None)
+            if me is not None:
+                snap.neurons = [NeuronRecord(
+                    me[2], me[3], me[4], True, bool(me[5]), 0, me[6], 0.0, 0.0, 0.0, me[7],
+                    0.0, 0.0, me[8], 0, 0, 0, me[9], None, me[10], None)]
+                if snap.is_full:
+                    places[snap.block] = _place_in_line(snap, group, me[2])
+            # num_uids comes from the snapshot's meta, so is_full is unchanged.
+            snaps.append(snap)
+
         for r in rows:
-            if r[0] != current_id:
-                current_id = r[0]
-                meta = json.loads(r[1])
-                meta["neurons"] = []
-                out.append(SubnetSnapshot(**meta))
-            out[-1].neurons.append(NeuronRecord(
-                r[2], r[3], r[4], True, bool(r[5]), 0, r[6], 0.0, 0.0, 0.0, r[7], 0.0, 0.0,
-                r[8], 0, 0, 0, r[9], None, r[10], None))
-        return out
+            if r[0] != current:
+                close()
+                current, meta, group = r[0], json.loads(metas[r[0]]), []
+                meta.pop("neurons", None)
+            group.append(r)
+        close()
+        return snaps, places
 
     def iter_snapshots(
         self, netuid: int, start: int | None = None, end: int | None = None
@@ -387,6 +417,28 @@ class Store:
         snap = SubnetSnapshot(**meta)
         snap.neurons = neurons
         return snap
+
+
+def _place_in_line(snap: SubnetSnapshot, group: list, uid: int) -> tuple[int | None, int]:
+    """``risk.eviction_order`` on tuples (uid, hotkey, coldkey, permit, reg, inc, emission...)."""
+    protected: set[int] = set()
+    owner = next((r for r in group if snap.owner_hotkey and r[3] == snap.owner_hotkey), None)
+    if owner is not None:
+        protected.add(owner[2])
+    limit = max(snap.owner_immune_limit, 0)
+    if limit and snap.owner_coldkey:
+        mine = sorted((r for r in group if r[4] == snap.owner_coldkey and r[2] not in protected),
+                      key=lambda r: -r[8])
+        for r in mine[: max(0, limit - len(protected))]:
+            protected.add(r[2])
+    pool = [r for r in group if r[2] not in protected]
+    free = [r for r in pool
+            if max(0, snap.immunity_period - (snap.block - r[6])) == 0] or pool
+    key_of = {r[2]: (r[8], r[6], r[2]) for r in free}
+    if uid not in key_of:
+        return None, len(free)
+    mine_key = key_of[uid]
+    return 1 + sum(1 for k in key_of.values() if k < mine_key), len(free)
 
 
 def pack_weights(row: dict[int, float]) -> bytes:

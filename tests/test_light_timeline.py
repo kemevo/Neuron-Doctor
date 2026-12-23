@@ -14,13 +14,14 @@ def test_light_snapshots_give_the_same_timeline(tmp_path):
             sim.advance(100)
         blocks = store.blocks(sim.netuid, None, None)
         full = [store.load(sim.netuid, b) for b in blocks]
-        light = store.light_snapshots(sim.netuid, blocks[0], blocks[-1])
-    assert [s.block for s in light] == [s.block for s in full]
-    hotkeys = {n.hotkey for s in full for n in s.neurons}
-    checked = 0
-    for hk in sorted(hotkeys)[:80]:
-        a = build_timeline(full, hk)
-        b = build_timeline(light, hk)
-        assert a == b, hk
-        checked += bool(a)
-    assert checked > 10
+        hotkeys = {n.hotkey for s in full for n in s.neurons}
+        checked = places_seen = 0
+        for hk in sorted(hotkeys)[:80]:
+            light, places = store.timeline_snapshots(sim.netuid, hk, blocks[0], blocks[-1])
+            assert [s.block for s in light] == [s.block for s in full]
+            a = build_timeline(full, hk)
+            b = build_timeline(light, hk, places)
+            assert a == b, hk
+            checked += bool(a)
+            places_seen += any(p[0] is not None and p[0] <= 3 for p in places.values())
+    assert checked > 10 and places_seen > 0

@@ -175,10 +175,19 @@ def create_app(
         """Each validator's weight on this miner now and a day ago, and who stopped."""
         return service.validator_xray(store(), netuid, hotkey_ok(hotkey))
 
+    timelines: dict[tuple, dict] = {}
+
     @app.get("/api/timeline/{netuid}/{hotkey}")
     def timeline(netuid: int, hotkey: str) -> dict:
         """What changed for this hotkey over the last week, in order."""
-        return answer(service.timeline(store(), netuid, hotkey_ok(hotkey)))
+        hotkey = hotkey_ok(hotkey)
+        head = store().latest_block(netuid)
+        key = (netuid, hotkey, head)
+        if key not in timelines:
+            if len(timelines) > 512:
+                timelines.clear()
+            timelines[key] = answer(service.timeline(store(), netuid, hotkey))
+        return timelines[key]
 
     def static_json(path: str | None, what: str) -> Any:
         if not path or not Path(path).exists():

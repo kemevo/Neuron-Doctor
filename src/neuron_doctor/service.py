@@ -95,6 +95,10 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     }
 
 
+# Causes that explain why a neuron earns too little (and so sits in the line).
+EARNING_CAUSES = {"VALIDATORS_NOT_WEIGHTING", "AXON_NOT_SERVED", "OUTPERFORMED",
+                  "VALIDATOR_NOT_SETTING_WEIGHTS", "WEIGHTS_OFF_CONSENSUS"}
+
 # Findings about the eviction line, not about how the neuron runs.
 LINE_CODES = {"EVICTION_RISK", "IMMUNITY_ENDING"}
 
@@ -150,8 +154,14 @@ def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
         where = f"number {risk['rank']} of {risk['candidates']} in the eviction line"
         if risk.get("eta_hours") is not None:
             where += f", about {risk['eta_hours']} h at the recent registration rate"
-        steps = [f"outside the first {t.places}: emission +{max(t.change_pct, 0.1):.1f}%"
-                 for t in targets if not t.already and t.change_pct is not None]
+        open_t = [t for t in targets if not t.already and t.change_pct is not None]
+        if open_t and len({round(t.change_pct, 1) for t in open_t}) == 1:
+            # Emissions near the front are often almost equal: one step clears them all.
+            steps = [f"emission +{max(open_t[0].change_pct, 0.1):.1f}% would put it outside "
+                     f"the first {max(t.places for t in open_t)}"]
+        else:
+            steps = [f"outside the first {t.places}: emission +{max(t.change_pct, 0.1):.1f}%"
+                     for t in open_t]
         zero = [t.places for t in targets if not t.already and t.change_pct is None
                 and t.emission_rao is not None]
         text = (f"It is {where}. The line is ordered by emission, so earning more is what "
@@ -161,7 +171,7 @@ def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
         elif zero:
             text += (f" It earns nothing now; any emission above zero would put it outside the "
                      f"first {max(zero)}, with everyone else unchanged.")
-        if codes - {"LOWEST_EMISSION_NOT_IMMUNE", "SUBNET_WIDE_DROP"}:
+        if codes & EARNING_CAUSES:
             text += " The causes below are why it earns too little."
         actions.append({"priority": len(actions) + 1, "kind": "eviction",
                         "severity": risk["level"],
@@ -170,6 +180,13 @@ def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
     for c in d.causes:
         if c.code in ("LOWEST_EMISSION_NOT_IMMUNE",):
             continue  # covered by the eviction action above
+        if c.code == "REREGISTERED":
+            actions.append({"priority": len(actions) + 1, "kind": "context", "severity": "info",
+                            "title": c.title,
+                            "text": "This hotkey was evicted before and registered again, so only "
+                                    "history since the new registration counts for it. If the "
+                                    "earlier eviction had a cause, check it is fixed."})
+            continue
         if c.code == "SUBNET_WIDE_DROP":
             text = ("The recent emission drop is subnet-wide, so there is no sign of a fault "
                     "in this miner from it.")
@@ -295,9 +312,9 @@ def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[
     if head is None:
         return {"error": f"no recorded data for subnet {netuid}"}
     start = head.block - int(days * 86400 / BLOCK_SECONDS)
-    snaps = store.light_snapshots(netuid, start, head.block)
+    snaps, places = store.timeline_snapshots(netuid, hotkey, start, head.block)
     return {"netuid": netuid, "hotkey": hotkey,
-            "events": [asdict(e) for e in build_timeline(snaps, hotkey)]}
+            "events": [asdict(e) for e in build_timeline(snaps, hotkey, places)]}
 
 
 def incident_frames(snapshots, hotkey: str, notes: dict | None = None) -> dict[str, Any]:

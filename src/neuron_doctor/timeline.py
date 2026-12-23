@@ -52,7 +52,13 @@ def deregistrations(snapshots: Iterable[SubnetSnapshot]) -> list[Deregistration]
     return out
 
 
-def build_timeline(snapshots: Sequence[SubnetSnapshot], hotkey: str) -> list[Event]:
+def build_timeline(
+    snapshots: Sequence[SubnetSnapshot],
+    hotkey: str,
+    places: dict[int, tuple[int | None, int]] | None = None,
+) -> list[Event]:
+    """Events for ``hotkey``. ``places`` ({block: (place, candidates)}) skips
+    working out the eviction line again when the caller already has it."""
     snaps = sorted(snapshots, key=lambda s: s.block)
     events: list[Event] = []
     seen = False
@@ -119,12 +125,16 @@ def build_timeline(snapshots: Sequence[SubnetSnapshot], hotkey: str) -> list[Eve
                                     {"axon": n.axon}))
             had_axon = has_axon
 
-        order = eviction_order(snap) if snap.is_full else []
-        rank = next((i + 1 for i, c in enumerate(order) if c.uid == n.uid), None)
+        if places is not None:
+            rank, n_candidates = places.get(snap.block, (None, 0))
+        else:
+            order = eviction_order(snap) if snap.is_full else []
+            rank = next((i + 1 for i, c in enumerate(order) if c.uid == n.uid), None)
+            n_candidates = len(order)
         danger = rank is not None and rank <= DANGER_RANK
         if danger and not in_danger:
             events.append(Event(snap.block, snap.collected_at, "entered_eviction_zone",
-                                {"rank": rank, "candidates": len(order)}))
+                                {"rank": rank, "candidates": n_candidates}))
         elif in_danger and not danger:
             events.append(Event(snap.block, snap.collected_at, "left_eviction_zone",
                                 {"rank": rank}))

@@ -238,5 +238,6 @@ pre { background: var(--surface-2); border: 1px solid var(--line); padding: 14px
 .action { border: 1px solid var(--line); border-left: 3px solid var(--accent-2); border-radius: 12px; padding: 12px 16px; background: var(--surface); }
 .action.critical { border-left-color: var(--bad); } .action.warn { border-left-color: var(--warn); }
 .action.info { border-left-color: var(--line-2); } .action.ok { border-left-color: var(--ok); }
-.action p { margin: 6px 0 0; }
+.action, .action.critical, .action.warn, .action.ok { color: var(--fg); }
+.action p { margin: 6px 0 0; color: var(--muted); }
 svg.chart text.lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
