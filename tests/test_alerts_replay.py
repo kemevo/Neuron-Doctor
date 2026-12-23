@@ -102,3 +102,12 @@ def test_critical_eviction_risk_opens_on_the_first_reading():
     opened = eng.evaluate(report(["EVICTION_RISK"], 1, CRITICAL), 0)
     assert [(a.kind, a.code) for a in opened] == [("open", "EVICTION_RISK")]
     assert eng.evaluate(report(["EVICTION_RISK"], 2, WARN), 0) == []  # needs two to open
+
+
+def test_eviction_close_message_says_where_the_hotkey_stands_now():
+    eng = AlertEngine()
+    eng.evaluate(report(["EVICTION_RISK"], 1, CRITICAL), 0)
+    later = HealthReport(1, "5hk", 2, "miner", 0, [], {"eviction_rank": 12})
+    eng.evaluate(later, 0)
+    closed = eng.evaluate(HealthReport(1, "5hk", 3, "miner", 0, [], {"eviction_rank": 14}), 0)
+    assert closed[0].title == "No longer close to eviction (now number 14 in line)"

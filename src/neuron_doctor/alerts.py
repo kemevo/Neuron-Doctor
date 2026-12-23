@@ -141,6 +141,10 @@ class AlertEngine:
                 finding = st.open.pop(code)
                 st.absent.pop(code)
                 title = CLOSE_TITLES.get(code, f"Resolved: {finding.title}")
+                if code == "EVICTION_RISK":
+                    rank = report.metrics.get("eviction_rank")
+                    now = f"now number {rank} in line" if rank else "now immune"
+                    title = f"No longer close to eviction ({now})"
                 out.append(Alert("close", report.netuid, report.hotkey, code, "info",
                                  report.block, at, title))
         return out
