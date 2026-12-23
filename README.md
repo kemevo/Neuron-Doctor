@@ -128,11 +128,11 @@ each with its evidence and a confidence:
 | The whole subnet dropped | subnet median fell by a similar share |
 | Validators stopped scoring the miner | fewer validators set weight on it than before, or none |
 | No axon on chain | the miner publishes no IP and port |
-| Outperformed | the subnet median held while this miner fell |
+| Other miners scored higher | the same validators still weight it, but give it a smaller share |
 | Validator not setting weights | blocks since the last weights exceed the activity cutoff |
-| Weights off consensus | low VTrust |
-| No validator permit | stake too low for a permit |
-| Re-registered | a new registration block resets history |
+| Weights off consensus | VTrust well below the validator median |
+| No validator permit | stake below the lowest permitted validator |
+| Re-registered | its registration block changed |
 | Lowest emission while not immune | the next registrations evict it |
 
 ## Compared with explorers
