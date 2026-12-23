@@ -280,18 +280,42 @@ def replay_cmd(
     netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
     hotkey: list[str] = typer.Option(None, help="Watch only these hotkeys."),
     show_alerts: bool = typer.Option(False, help="Print every alert."),
+    warn_hours: float = typer.Option(None, help="Override: warn when eviction is this close."),
+    critical_hours: float = typer.Option(None, help="Override: critical when this close."),
+    warn_rank: int = typer.Option(None, help="Override: warn at this place in line or nearer."),
+    confirm: int = typer.Option(2, help="Readings needed before a warning opens."),
+    urgent: bool = typer.Option(True, help="Critical eviction risk opens on the first reading."),
+    horizon_hours: float = typer.Option(48.0, help="Window that makes a warning 'necessary'."),
 ) -> None:
-    """Re-run the engine over recorded data and score its warnings."""
+    """Re-run the engine over recorded data and score its eviction warnings.
+
+    The override options exist to tune thresholds on real data; they do not
+    change the live configuration.
+    """
+    from . import health
+    from .alerts import AlertEngine
     from .replay import replay
+
+    if warn_hours is not None:
+        health.EVICTION_WARN_HOURS = warn_hours
+    if critical_hours is not None:
+        health.EVICTION_CRITICAL_HOURS = critical_hours
+    if warn_rank is not None:
+        health.EVICTION_WARN_RANK = warn_rank
 
     with Store(db) as store:
         netuids = netuid or store.netuids()
         results = []
         for n in netuids:
-            snaps = list(store.iter_snapshots(n))
-            if not snaps:
+            if not store.blocks(n):
                 continue
-            res = replay(snaps, hotkeys=set(hotkey) if hotkey else None)
+            snaps = store.iter_snapshots(n)  # streamed, not held in memory
+            res = replay(
+                snaps,
+                hotkeys=set(hotkey) if hotkey else None,
+                engine=AlertEngine(confirm=confirm, urgent_eviction=urgent),
+                horizon_hours=horizon_hours,
+            )
             results.append(res.summary())
             if show_alerts:
                 for a in res.alerts:

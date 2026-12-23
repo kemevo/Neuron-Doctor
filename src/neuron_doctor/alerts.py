@@ -71,9 +71,10 @@ def subnet_wide_problems(snap: SubnetSnapshot) -> set[str]:
 
 
 class AlertEngine:
-    def __init__(self, confirm: int = 2, clear: int = 2):
+    def __init__(self, confirm: int = 2, clear: int = 2, urgent_eviction: bool = True):
         self.confirm = max(1, confirm)
         self.clear = max(1, clear)
+        self.urgent_eviction = urgent_eviction
         self._state: dict[tuple[int, str], _State] = {}
         self._subnet_notice: dict[int, frozenset[str]] = {}
 
@@ -114,7 +115,9 @@ class AlertEngine:
                 st.open[code] = finding
                 continue
             st.pending[code] = st.pending.get(code, 0) + 1
-            urgent = code == "EVICTION_RISK" and finding.severity == CRITICAL
+            urgent = (
+                self.urgent_eviction and code == "EVICTION_RISK" and finding.severity == CRITICAL
+            )
             needed = 1 if code in IMMEDIATE_CODES or urgent else self.confirm
             if st.pending[code] >= needed:
                 st.pending.pop(code)

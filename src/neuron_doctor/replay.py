@@ -2,41 +2,47 @@
 
 The engine sees the snapshots one at a time, in order, with only the past
 available to it, exactly as it would live. Real deregistrations in the data
-are the ground truth for the evaluation:
+are the ground truth. The score is about eviction warnings (EVICTION_RISK):
 
-- **warned:** a deregistered hotkey had a risk alert open before it was gone,
-- **lead time:** how long before it was gone that alert opened,
-- **unnecessary alerts:** risk alerts for hotkeys that were *not* evicted
-  within ``horizon_hours`` afterwards, per hotkey-week observed.
+- **warned:** an eviction warning opened within ``horizon_hours`` before the
+  hotkey was gone (an older warning about an earlier incident does not count),
+- **lead time:** how long before it was gone that warning opened,
+- **unnecessary warnings:** eviction warnings for hotkeys that were *not*
+  evicted within ``horizon_hours`` afterwards, per hotkey-week observed.
+
+Snapshots are streamed: only the last two are kept whole, so two weeks of a
+256-UID subnet replay in little memory.
 """
 
 from __future__ import annotations
 
 import statistics
+from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .alerts import Alert, AlertEngine, subnet_wide_problems
 from .health import check
 from .models import BLOCK_SECONDS, SubnetSnapshot
-from .risk import eviction_order, immunity_left, registrations_per_day
-from .timeline import deregistrations
+from .risk import BLOCKS_PER_DAY, eviction_order
 
-RISK_CODES = {"EVICTION_RISK", "ZERO_INCENTIVE", "NO_VALIDATOR_WEIGHTS"}
+WARNING_CODE = "EVICTION_RISK"
 HISTORY_WINDOW = 3 * 7200  # blocks of past data used for the registration rate
 
 
 @dataclass
 class ReplayResult:
     netuid: int
-    snapshots: int
-    first_block: int
-    last_block: int
+    snapshots: int = 0
+    first_block: int = 0
+    last_block: int = 0
+    horizon_hours: float = 48.0
     alerts: list[Alert] = field(default_factory=list)
     evaluated_deregistrations: int = 0
     warned: int = 0
     lead_hours: list[float] = field(default_factory=list)
     unnecessary_alerts: int = 0
+    judged_warnings: int = 0
     hotkey_weeks: float = 0.0
 
     @property
@@ -55,21 +61,48 @@ class ReplayResult:
             return None
         return self.unnecessary_alerts / self.hotkey_weeks
 
+    @property
+    def precision(self) -> float | None:
+        if not self.judged_warnings:
+            return None
+        return 1 - self.unnecessary_alerts / self.judged_warnings
+
     def summary(self) -> dict:
+        opened = Counter(a.code for a in self.alerts if a.kind == "open")
+
+        def r(v, n=3):
+            return round(v, n) if v is not None else None
+
         return {
             "netuid": self.netuid,
             "snapshots": self.snapshots,
             "blocks": [self.first_block, self.last_block],
+            "horizon_hours": self.horizon_hours,
             "deregistrations_evaluated": self.evaluated_deregistrations,
             "warned_before_deregistration": self.warned,
-            "recall": round(self.recall, 3) if self.recall is not None else None,
-            "median_lead_hours": round(self.median_lead_hours, 1)
-            if self.median_lead_hours is not None else None,
-            "unnecessary_alerts": self.unnecessary_alerts,
-            "unnecessary_per_hotkey_week": round(self.unnecessary_per_hotkey_week, 3)
-            if self.unnecessary_per_hotkey_week is not None else None,
-            "alerts_total": len(self.alerts),
+            "recall": r(self.recall),
+            "median_lead_hours": r(self.median_lead_hours, 1),
+            "eviction_warnings_judged": self.judged_warnings,
+            "unnecessary_warnings": self.unnecessary_alerts,
+            "warning_precision": r(self.precision),
+            "unnecessary_per_hotkey_week": r(self.unnecessary_per_hotkey_week),
+            "alerts_opened_by_code": dict(sorted(opened.items())),
         }
+
+
+def _rate(window: deque, head: int) -> float:
+    """registrations_per_day over a window of (block, {(uid, reg_block)}) entries."""
+    if not window:
+        return 0.0
+    span = int(3 * BLOCKS_PER_DAY)
+    start = max(head - span, window[0][0])
+    if start >= head:
+        start = head - span
+    seen: set = set()
+    for block, pairs in window:
+        if block >= start:
+            seen.update(p for p in pairs if start < p[1] <= head)
+    return len(seen) * BLOCKS_PER_DAY / (head - start)
 
 
 def replay(
@@ -79,81 +112,88 @@ def replay(
     engine: AlertEngine | None = None,
     horizon_hours: float = 48.0,
 ) -> ReplayResult:
-    """Replay one subnet. ``hotkeys=None`` watches every neuron (evaluation mode)."""
-    snaps = sorted(snapshots, key=lambda s: s.block)
-    if not snaps:
-        raise ValueError("no snapshots to replay")
+    """Replay one subnet (snapshots in block order). ``hotkeys=None`` watches every miner."""
     engine = engine or AlertEngine()
-    result = ReplayResult(snaps[0].netuid, len(snaps), snaps[0].block, snaps[-1].block)
-    history: list[SubnetSnapshot] = []
+    horizon = int(horizon_hours * 3600 / BLOCK_SECONDS)
+    result: ReplayResult | None = None
+    window: deque = deque()
+    recent: deque = deque(maxlen=2)
+    prev: SubnetSnapshot | None = None
     watched_blocks: dict[str, int] = {}
-    prev_block = None
-    open_risk: dict[str, int] = {}  # hotkey -> block the first risk alert opened
+    seen_count: dict[str, int] = {}
+    warnings: dict[str, list[int]] = {}  # hotkey -> blocks where an eviction warning opened
+    deregs: list[tuple[str, int, int, bool]] = []  # hotkey, last seen, gone by, evaluable
 
-    for snap in snaps:
-        history.append(snap)
-        while history and history[0].block < snap.block - HISTORY_WINDOW:
-            history.pop(0)
+    for snap in snapshots:
+        if result is None:
+            result = ReplayResult(snap.netuid, first_block=snap.block,
+                                  horizon_hours=horizon_hours)
+        elif snap.block <= result.last_block:
+            raise ValueError("snapshots must be in increasing block order")
+        result.snapshots += 1
+        result.last_block = snap.block
+
+        window.append((snap.block, {(n.uid, n.block_at_registration) for n in snap.neurons}))
+        while window and window[0][0] < snap.block - HISTORY_WINDOW:
+            window.popleft()
+        recent.append(snap)
+
+        gone_now: set[str] = set()
+        if prev is not None:
+            before = {n.uid: n for n in prev.neurons}
+            for n in snap.neurons:
+                old = before.get(n.uid)
+                if old is not None and old.hotkey != n.hotkey:
+                    left = prev.immunity_period - (prev.block - old.block_at_registration)
+                    # Only evictions we could have seen coming: observed for at
+                    # least two snapshots and past immunity when last seen.
+                    ok = seen_count.get(old.hotkey, 0) >= 2 and left <= 0
+                    deregs.append((old.hotkey, prev.block, snap.block, ok))
+                    gone_now.add(old.hotkey)
+        for n in snap.neurons:
+            seen_count[n.hotkey] = seen_count.get(n.hotkey, 0) + 1
+
         order = eviction_order(snap)
-        rate = registrations_per_day(history)
+        rate = _rate(window, snap.block)
         suppressed = subnet_wide_problems(snap)
         result.alerts.extend(engine.subnet_notice(snap, snap.collected_at))
-        targets = {n.hotkey for n in snap.neurons} if hotkeys is None else hotkeys
-        if hotkeys is None:  # evaluation mode: also follow hotkeys that just vanished
-            targets |= {hk for hk in open_risk}
+        if hotkeys is None:
+            targets = {n.hotkey for n in snap.neurons} | gone_now
+        else:
+            targets = set(hotkeys)
         for hk in sorted(targets):
-            report = check(snap, hk, order=order, rate=rate, history=history[-2:])
+            report = check(snap, hk, order=order, rate=rate, history=list(recent))
             if report.role == "validator" and hotkeys is None:
                 continue  # evaluation scores miner eviction warnings
-            alerts = engine.evaluate(report, snap.collected_at, suppressed)
-            for a in alerts:
-                if a.kind == "open" and a.code in RISK_CODES:
-                    open_risk.setdefault(hk, a.block)
-            result.alerts.extend(alerts)
-            if snap.by_hotkey(hk) is not None and prev_block is not None:
-                watched_blocks[hk] = watched_blocks.get(hk, 0) + (snap.block - prev_block)
-        if hotkeys is None:
-            for hk in [h for h in open_risk if snap.by_hotkey(h) is None]:
-                open_risk.pop(hk, None)
-        prev_block = snap.block
+            for a in engine.evaluate(report, snap.collected_at, suppressed):
+                result.alerts.append(a)
+                if a.kind in {"open", "escalate"} and a.code == WARNING_CODE:
+                    warnings.setdefault(hk, []).append(a.block)
+            if snap.by_hotkey(hk) is not None and prev is not None:
+                watched_blocks[hk] = watched_blocks.get(hk, 0) + (snap.block - prev.block)
+        prev = snap
 
-    _score(result, snaps, hotkeys, horizon_hours, watched_blocks)
-    return result
+    if result is None:
+        raise ValueError("no snapshots to replay")
 
-
-def _score(result, snaps, hotkeys, horizon_hours, watched_blocks) -> None:
-    deregs = deregistrations(snaps)
-    first_risk: dict[str, list[int]] = {}
-    for a in result.alerts:
-        if a.kind == "open" and a.code in RISK_CODES:
-            first_risk.setdefault(a.hotkey, []).append(a.block)
-    by_block = {s.block: s for s in snaps}
-    gone: dict[str, int] = {}
-    for d in deregs:
-        if hotkeys is not None and d.hotkey not in hotkeys:
-            continue
-        last = by_block.get(d.last_seen_block)
-        n = last.by_hotkey(d.hotkey) if last else None
-        # Only evictions we could have seen coming: the hotkey was observed for
-        # at least two snapshots and was past immunity when last seen.
-        seen = sum(1 for s in snaps if s.block <= d.last_seen_block and s.by_hotkey(d.hotkey))
-        if n is None or seen < 2 or immunity_left(n, last) > 0:
+    for hk, last_seen, gone_by, ok in deregs:
+        if not ok or (hotkeys is not None and hk not in hotkeys):
             continue
         result.evaluated_deregistrations += 1
-        gone[d.hotkey] = d.gone_by_block
-        before = [b for b in first_risk.get(d.hotkey, []) if b <= d.last_seen_block]
+        before = [b for b in warnings.get(hk, []) if gone_by - horizon <= b <= last_seen]
         if before:
             result.warned += 1
-            result.lead_hours.append((d.gone_by_block - min(before)) * BLOCK_SECONDS / 3600)
+            result.lead_hours.append((gone_by - min(before)) * BLOCK_SECONDS / 3600)
 
-    horizon = int(horizon_hours * 3600 / BLOCK_SECONDS)
-    all_gone = {d.hotkey: d.gone_by_block for d in deregs}
-    end = snaps[-1].block
-    for hk, blocks in first_risk.items():
+    gone_at: dict[str, list[int]] = {}
+    for hk, _, g, _ in deregs:
+        gone_at.setdefault(hk, []).append(g)
+    for hk, blocks in warnings.items():
         for b in blocks:
-            if b + horizon > end:
-                continue  # not enough data after the alert to judge it
-            g = all_gone.get(hk)
-            if g is None or g > b + horizon:
+            if b + horizon > result.last_block:
+                continue  # not enough data after the warning to judge it
+            result.judged_warnings += 1
+            if not any(b <= g <= b + horizon for g in gone_at.get(hk, [])):
                 result.unnecessary_alerts += 1
     result.hotkey_weeks = sum(watched_blocks.values()) * BLOCK_SECONDS / (7 * 86400)
+    return result
