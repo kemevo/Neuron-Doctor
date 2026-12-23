@@ -12,8 +12,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .models import NeuronRecord, SubnetSnapshot
-from .risk import BLOCKS_PER_DAY, assess
+from .models import BLOCK_SECONDS, NeuronRecord, SubnetSnapshot
+from .risk import BLOCKS_PER_DAY, assess, rank_when_immunity_ends
 
 CRITICAL, WARN, INFO = "critical", "warn", "info"
 
@@ -145,6 +145,35 @@ def check(
                 "this one is earning before then.",
             )
         )
+    # Immunity about to end on a neuron that would then be at the front of the
+    # line: on busy subnets these go within minutes of their immunity running out.
+    if risk.immune and risk.subnet_full:
+        hours_left = risk.immunity_blocks_left * BLOCK_SECONDS / 3600
+        if hours_left <= EVICTION_WARN_HOURS:
+            rank_end, cands = rank_when_immunity_ends(snap, n.uid)
+            limit = max(EVICTION_WARN_RANK, int(cands * EVICTION_WARN_FRACTION))
+            if rank_end is not None and rank_end <= limit:
+                findings.append(
+                    Finding(
+                        "EVICTION_RISK",
+                        CRITICAL if hours_left <= EVICTION_CRITICAL_HOURS else WARN,
+                        f"Immunity ends in about {hours_left:.1f} h, and it would then be "
+                        f"number {rank_end} in line to be evicted",
+                        {
+                            "block": snap.block,
+                            "immunity_blocks_left": risk.immunity_blocks_left,
+                            "rank_when_immunity_ends": rank_end,
+                            "threshold_rank": limit,
+                            "threshold_hours": EVICTION_WARN_HOURS,
+                            "candidates": cands,
+                            "emission_rao": n.emission_rao,
+                            "registrations_per_day": round(risk.registrations_per_day, 2),
+                        },
+                        "Neurons at the front of the line are evicted as soon as their "
+                        "immunity runs out. Raise this neuron's emission before then or "
+                        "expect deregistration.",
+                    )
+                )
     if risk.rank is not None and risk.subnet_full:
         limit = max(EVICTION_WARN_RANK, int(risk.candidates * EVICTION_WARN_FRACTION))
         eta = risk.eta_hours

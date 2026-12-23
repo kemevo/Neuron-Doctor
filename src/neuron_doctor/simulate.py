@@ -116,6 +116,7 @@ def simulate(
     others = [n for n in eviction_order(base) if n.uid != me.uid]
     if immune:
         others = [n for n in _order_if_not_immune(base, me.uid) if n.uid != me.uid]
+    # (the immune case ranks it among today's candidates, as rank_when_immunity_ends does)
     rank_now = sim.scenarios[0].rank if sim.scenarios else None
     for places in safe_ranks:
         if len(others) < places:

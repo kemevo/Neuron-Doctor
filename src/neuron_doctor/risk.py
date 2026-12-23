@@ -58,6 +58,24 @@ def eviction_order(snap: SubnetSnapshot) -> list[NeuronRecord]:
     return sorted(candidates, key=lambda n: (n.emission_rao, n.block_at_registration, n.uid))
 
 
+def rank_when_immunity_ends(snap: SubnetSnapshot, uid: int) -> tuple[int | None, int]:
+    """(place in line, candidates) for ``uid`` if its immunity were over now.
+
+    Everyone else is ranked as they are, so this is the place it would take the
+    moment its immunity runs out if emissions did not change.
+    """
+    import copy
+
+    s = copy.copy(snap)
+    s.neurons = [copy.copy(n) for n in snap.neurons]
+    for n in s.neurons:
+        if n.uid == uid:
+            n.block_at_registration = snap.block - snap.immunity_period - 1
+    order = eviction_order(s)
+    rank = next((i + 1 for i, c in enumerate(order) if c.uid == uid), None)
+    return rank, len(order)
+
+
 def registrations_per_day(history: Iterable[SubnetSnapshot], window_days: float = 3.0) -> float:
     """Observed registrations per day over the last ``window_days`` of history.
 

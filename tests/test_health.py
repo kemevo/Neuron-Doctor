@@ -86,3 +86,25 @@ def test_eviction_warning_also_comes_from_the_expected_time():
     f = next(f for f in report.findings if f.code == "EVICTION_RISK")
     assert f.evidence["eta_hours"] <= EVICTION_WARN_HOURS
     assert "about" in f.title
+
+
+def test_warning_before_immunity_ends_at_the_front_of_the_line():
+    from neuron_doctor.risk import eviction_order
+
+    sim = SimulatedSubnet(immunity_period=700, registrations_every=10_000)
+    snap = sim.snapshot()
+    me = next(n for n in snap.neurons if not n.validator_permit)
+    me.block_at_registration = snap.block - 700 + 300  # 300 blocks (1 h) of immunity left
+    me.emission_rao = min(n.emission_rao for n in eviction_order(snap)) - 1
+    report = check(snap, me.hotkey)
+    f = next(f for f in report.findings if f.code == "EVICTION_RISK")
+    assert f.evidence["rank_when_immunity_ends"] == 1
+    assert f.severity == "critical" and "Immunity ends" in f.title
+
+
+def test_no_immunity_end_warning_for_a_well_earning_neuron():
+    sim = SimulatedSubnet(immunity_period=700, registrations_every=10_000)
+    snap = sim.snapshot()
+    me = max((n for n in snap.neurons if not n.validator_permit), key=lambda n: n.emission_rao)
+    me.block_at_registration = snap.block - 700 + 300
+    assert "EVICTION_RISK" not in codes(check(snap, me.hotkey))

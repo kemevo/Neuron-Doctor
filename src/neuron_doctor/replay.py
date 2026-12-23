@@ -42,6 +42,9 @@ class ReplayResult:
     excluded: dict[str, int] = field(default_factory=dict)
     evaluated_deregistrations: int = 0
     warned: int = 0
+    # Of those, the ones whose immunity ran out between the last two snapshots.
+    evaluated_at_immunity_end: int = 0
+    warned_at_immunity_end: int = 0
     # Lead time is bounded by the snapshot interval: the hotkey went some time
     # between its last snapshot and the next. ``lead_hours`` measures to the
     # last snapshot that still had it (a lower bound), ``lead_hours_upper`` to
@@ -94,6 +97,14 @@ class ReplayResult:
             "deregistrations_evaluated": self.evaluated_deregistrations,
             "warned_before_deregistration": self.warned,
             "recall": r(self.recall),
+            "evaluated_at_immunity_end": self.evaluated_at_immunity_end,
+            "recall_at_immunity_end": r(self.warned_at_immunity_end
+                                        / self.evaluated_at_immunity_end
+                                        if self.evaluated_at_immunity_end else None),
+            "recall_past_immunity": r(
+                (self.warned - self.warned_at_immunity_end)
+                / (self.evaluated_deregistrations - self.evaluated_at_immunity_end)
+                if self.evaluated_deregistrations > self.evaluated_at_immunity_end else None),
             "median_lead_hours": r(self.median_lead_hours, 1),
             "median_lead_hours_upper": r(self.median_lead_hours_upper, 1),
             "eviction_warnings_judged": self.judged_warnings,
@@ -138,6 +149,7 @@ def replay(
     warnings: dict[str, list[int]] = {}  # hotkey -> blocks where an eviction warning opened
     # hotkey, last seen, gone by, reason it is excluded from scoring (None: scored)
     deregs: list[tuple[str, int, int, str | None]] = []
+    immunity_end: set[tuple[str, int]] = set()  # scored ones whose immunity ran out between
 
     for snap in snapshots:
         if result is None:
@@ -162,12 +174,16 @@ def replay(
                     left = prev.immunity_period - (prev.block - old.block_at_registration)
                     # Only evictions we could have seen coming: observed for at
                     # least two snapshots and past immunity when last seen.
+                    # Scored: past immunity when last seen, or immunity that ran out
+                    # before the next snapshot (the tool warns ahead of that too).
                     if seen_count.get(old.hotkey, 0) < 2:
                         why = "seen_in_fewer_than_two_snapshots"
-                    elif left > 0:
-                        why = "still_immune_when_last_seen"
+                    elif left > snap.block - prev.block:
+                        why = "still_immune_after_the_next_snapshot"
                     else:
                         why = None
+                    if why is None and left > 0:
+                        immunity_end.add((old.hotkey, prev.block))
                     deregs.append((old.hotkey, prev.block, snap.block, why))
                     gone_now.add(old.hotkey)
         for n in snap.neurons:
@@ -204,9 +220,14 @@ def replay(
             result.excluded[why] = result.excluded.get(why, 0) + 1
             continue
         result.evaluated_deregistrations += 1
+        at_immunity_end = (hk, last_seen) in immunity_end
+        if at_immunity_end:
+            result.evaluated_at_immunity_end += 1
         before = [b for b in warnings.get(hk, []) if gone_by - horizon <= b <= last_seen]
         if before:
             result.warned += 1
+            if at_immunity_end:
+                result.warned_at_immunity_end += 1
             first = min(before)
             result.lead_hours.append((last_seen - first) * BLOCK_SECONDS / 3600)
             result.lead_hours_upper.append((gone_by - first) * BLOCK_SECONDS / 3600)
