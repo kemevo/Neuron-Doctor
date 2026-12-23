@@ -51,3 +51,13 @@ def test_unregistered_hotkey_has_no_causes_but_health_says_why():
     sim = SimulatedSubnet()
     d = diagnose(sim.snapshot(), "5" + "z" * 47, [])
     assert d.causes == [] and d.health.findings[0].code == "NOT_REGISTERED"
+
+
+def test_smaller_share_from_the_same_validators_is_not_blamed_on_validators():
+    sim = SimulatedSubnet(registrations_every=100_000, seed=3)
+    hk = sim.hotkey_of(15)
+    history = _run(sim, 30)
+    sim.set_quality(16, 40.0)  # another miner suddenly dominates the subnet
+    history += _run(sim, 6)
+    d = diagnose(sim.snapshot(), hk, history)
+    assert "VALIDATORS_NOT_WEIGHTING" not in [c.code for c in d.causes]

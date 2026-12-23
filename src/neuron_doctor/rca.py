@@ -139,17 +139,18 @@ def diagnose(
         ))
 
     if role == "miner":
-        # 2. Validators stopped weighting this miner.
+        # 2. Validators stopped weighting this miner: fewer validators, not just a
+        # smaller share (a smaller share alone is competition or a subnet shift).
+        base_count = (
+            statistics.median((r.w_in_count or 0) for r in own_base) if own_base else 0
+        )
         if "NO_VALIDATOR_WEIGHTS" in findings or (
-            own_base and n.w_in_share is not None
-            and statistics.median((r.w_in_share or 0) for r in own_base) > 0
-            and n.w_in_share < 0.5 * statistics.median((r.w_in_share or 0) for r in own_base)
+            n.w_in_count is not None and base_count > 0 and n.w_in_count < 0.5 * base_count
         ):
             ev = [Evidence("validators setting weight on you", snap.block, n.w_in_count)]
             if own_base:
-                ev.append(Evidence("validators weighting you 24-48h ago (median)",
-                                   base_snaps[-1].block,
-                                   statistics.median((r.w_in_count or 0) for r in own_base)))
+                ev.append(Evidence("validators weighting you before (median)",
+                                   base_snaps[-1].block, base_count))
             if n.incentive == 0 or (own_change is not None and own_change < -50):
                 ev.append(Evidence("incentive now", snap.block, round(n.incentive, 6)))
             if n.axon is None:
