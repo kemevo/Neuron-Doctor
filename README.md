@@ -50,6 +50,7 @@ week. How the numbers are computed, and how other thresholds compare, is in
 
 ```bash
 pip install -e .
+curl -LO https://github.com/kemevo/Neuron-Doctor/releases/download/demo-data/sn102-eviction.sqlite.gz
 neuron-doctor demo --dataset sn102-eviction.sqlite.gz
 ```
 
@@ -58,7 +59,9 @@ block by block, until one real miner was deregistered. The demo replays it:
 the alerts the engine sends, the incident timeline, the diagnosis at the first
 warning, and how long before the deregistration each warning came. The
 `demo-dataset` workflow rebuilds the file from public chain data, so anyone can
-check it was not made by hand.
+check it was not made by hand. Times in a rebuilt dataset are estimated from
+block numbers (12 s per block), so they can differ from the live alerts by a
+few minutes.
 
 ## Principles
 
