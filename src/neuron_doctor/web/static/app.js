@@ -353,6 +353,11 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
   busy("Looking for this hotkey on the recorded subnets…");
   let found;
   try { found = await api("find/" + hotkey); } catch (e) { fail(e); return; }
+  const atBlockFirst = /^\d+$/.test(blockWanted || "") && /^\d+$/.test(netuidWanted || "");
+  if (!found.length && atBlockFirst) {
+    // A link to a past moment: the hotkey may have been evicted since.
+    found = [{ netuid: +netuidWanted, uid: "?", role: "neuron" }];
+  }
   if (!found.length) {
     put(app, el("h1", { class: "page" }, "Not registered on a monitored subnet"),
       el("p", { class: "lead" }, "This hotkey is not registered right now on any subnet Neuron Doctor records. If it was " +
@@ -376,8 +381,8 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
     tabs.append(el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
   }
   put(app,
-    el("div", { class: "eyebrow" }, pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
-    el("h1", { class: "page" }, "Subnet " + pick.netuid + " · UID " + pick.uid),
+    el("div", { class: "eyebrow" }, pick.uid === "?" ? "subnet " + pick.netuid + " · not registered now" : pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
+    el("h1", { class: "page" }, "Subnet " + pick.netuid + (pick.uid === "?" ? " · earlier registration" : " · UID " + pick.uid)),
     el("div", { class: "row" }, el("span", { class: "hk" }, hotkey),
       el("a", { class: "chip", href: "#/subnet/" + pick.netuid }, "Subnet overview →")),
     found.length > 1 ? el("p", { class: "small mt" }, "Also registered on: ", found.filter((f) => f !== pick).map((f) =>
@@ -621,7 +626,7 @@ function lossSimulator(x) {
 }
 
 async function compareView(netuid, hotkey) {
-  const input = el("input", { type: "text", placeholder: "Second hotkey on subnet " + netuid + " (optional)", class: "grow", spellcheck: "false", "aria-label": "Second hotkey" });
+  const input = el("input", { type: "text", placeholder: "Second hotkey on subnet " + netuid + " (optional)", class: "grow hk-input", spellcheck: "false", "aria-label": "Second hotkey" });
   const out = el("div", {});
   const run = async () => {
     const other = input.value.trim();
@@ -645,7 +650,7 @@ function compareTable(c) {
   const rows = [["Operational health", "operational_score", String], ["Place in eviction line", "rank", String],
     ["Time left", "eta_hours", (v) => "≈ " + fmt.hours(v)], ["Emission (α/epoch)", "emission_alpha", f4], ["Incentive", "incentive", f4],
     ["Validators weighting it", "validators_weighting", String], ["Emission change, 24 h", "emission_change_pct_24h", (v) => fmt.sign(v)],
-    ["Immunity left", "immunity_hours", (v) => (v > 0 ? fmt.hours(v) : "ended")], ["Registered", "registered_hours_ago", (v) => fmt.hours(v) + " ago"]];
+    ["Immunity left", "immunity_hours", (v) => (v > 0 ? fmt.hours(v) : "ended")], ["Registered", "registered_hours_ago", (v) => (v >= 48 ? fmt.n(v / 24) + " d" : fmt.hours(v)) + " ago"]];
   const cell = (o, k, fn) => el("td", { class: "num" }, o && has(o[k]) ? fn(o[k]) : "-");
   const eff = (o) => el("td", { class: "num" }, o && o.concentration && has(o.concentration.effective) ? String(o.concentration.effective) : o && o.concentration ? "-" : "");
   return el("div", { class: "stack" }, staleNote(c.data),
@@ -697,7 +702,7 @@ function registrationHeatmap(r) {
   draw();
   return el("div", { class: "stack" },
     el("div", { class: "row" }, range, zone, stat),
-    el("div", { class: "grid g4" }, kpi(fmt.int(r.registrations), "registrations seen"),
+    el("div", { class: "grid g4" }, kpi(fmt.int(r.registrations), "registrations seen in all " + fmt.n(r.total_hours / 24) + " recorded days"),
       kpi(fmt.n(r.mean_per_observed_hour), "per observed hour on average"),
       kpi(fmt.int(r.bursts), "burst hours (" + r.burst_threshold + "+ registrations, marked •)"),
       kpi(fmt.int(r.observed_hours) + " / " + fmt.int(r.total_hours), "hours observed", r.observed_hours < r.total_hours ? "warn" : "ok")),
