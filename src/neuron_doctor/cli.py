@@ -611,5 +611,63 @@ def xray_cmd(
                       "validators' current scores.")
 
 
+@app.command("survival")
+def survival_cmd(
+    netuid: int = typer.Argument(...),
+    hotkey: str = typer.Argument(...),
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to use."),
+    block: int = typer.Option(None, help="As of this block (default: latest)."),
+    change: list[float] = typer.Option(None, help="Emission change(s) in %, e.g. 15."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """Survival simulator: place in line and time left if emission or registrations change."""
+    from dataclasses import asdict
+
+    from .simulate import DEFAULT_EMISSION_CHANGES, simulate
+
+    with Store(db) as store:
+        snap = store.latest(netuid, at_or_before=block)
+        if snap is None:
+            console.print(f"[red]no data for netuid {netuid} in {db}[/red]")
+            raise typer.Exit(2)
+        rate = store.registrations_per_day(netuid, snap.block)
+    changes = tuple(sorted({0.0, *DEFAULT_EMISSION_CHANGES, *(change or [])}))
+    s = simulate(snap, hotkey, rate, emission_changes=changes)
+    if as_json:
+        console.print_json(json.dumps(asdict(s)))
+        return
+    console.print(f"netuid {netuid} block {snap.block}  hotkey {hotkey}")
+    if not s.registered:
+        console.print("[red]not registered on this subnet[/red]")
+        raise typer.Exit(1)
+    console.print(f"registrations: {rate:.1f} per day; emission now {s.emission_rao / 1e9:.4f} "
+                  "alpha per epoch")
+    if s.immunity_blocks_left:
+        console.print(f"immune for {s.immunity_blocks_left} more blocks "
+                      f"({s.immunity_blocks_left * 12 / 3600:.1f} h)")
+    for x in s.scenarios:
+        label = (f"registrations +{x.rate_change_pct:.0f}%" if x.rate_change_pct
+                 else "now" if not x.emission_change_pct
+                 else f"emission +{x.emission_change_pct:g}%")
+        eta = f"{x.eta_hours:.1f} h" if x.eta_hours is not None else "-"
+        console.print(f"  {label:22} place {x.rank!s:>4} of {x.candidates:<4} about {eta}")
+    for t in s.targets:
+        if t.emission_rao is None:
+            console.print(f"  outside the first {t.places}: fewer candidates than that")
+        elif t.already:
+            console.print(f"  outside the first {t.places}: already")
+        elif t.change_pct is None and t.emission_rao <= 1:
+            console.print(f"  outside the first {t.places}: any emission above zero "
+                          "(the ones ahead earn nothing either)")
+        elif t.change_pct is None:
+            console.print(f"  outside the first {t.places}: needs {t.emission_rao / 1e9:.4f} "
+                          "alpha per epoch (it earns nothing now)")
+        else:
+            console.print(f"  outside the first {t.places}: emission +{t.change_pct:.1f}% "
+                          f"({t.emission_rao / 1e9:.4f} alpha per epoch)")
+    for a in s.assumptions:
+        console.print(f"[dim]assumes: {a}[/dim]")
+
+
 def main() -> None:  # pragma: no cover
     app()
