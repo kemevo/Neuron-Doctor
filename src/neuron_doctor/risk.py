@@ -97,14 +97,21 @@ class EvictionRisk:
 
 
 def assess(
-    snap: SubnetSnapshot, hotkey: str, history: Iterable[SubnetSnapshot] = ()
+    snap: SubnetSnapshot,
+    hotkey: str,
+    history: Iterable[SubnetSnapshot] = (),
+    *,
+    order: list[NeuronRecord] | None = None,
+    rate: float | None = None,
 ) -> EvictionRisk:
+    """Risk for one hotkey. ``order`` and ``rate`` may be precomputed per snapshot."""
     n = snap.by_hotkey(hotkey)
     if n is None:
         return EvictionRisk(hotkey=hotkey, registered=False, subnet_full=snap.is_full)
-    order = eviction_order(snap)
+    order = eviction_order(snap) if order is None else order
     rank = next((i + 1 for i, c in enumerate(order) if c.uid == n.uid), None)
-    rate = registrations_per_day(list(history) or [snap])
+    if rate is None:
+        rate = registrations_per_day(list(history) or [snap])
     eta = None
     if rank is not None and snap.is_full and rate > 0:
         eta = rank / rate * 24.0

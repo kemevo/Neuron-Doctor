@@ -5,7 +5,7 @@ archive_endpoints: []
 db_path: /data/neuron-doctor.sqlite
 heartbeat_path: /data/heartbeat.json
 collect:
-  netuids: [1, 13, 64]
+  netuids: [13, 32, 61, 101, 102]
   interval_blocks: 100
   with_weights: true
   min_request_interval_s: 0.5

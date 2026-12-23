@@ -49,6 +49,7 @@ class SimulatedSubnet:
     start_block: int = 5_000_000
     start_time: float = 1_767_000_000.0
     registrations_every: int = 300  # blocks between new registrations
+    decay_blocks: int = 0  # >0: a dark miner's scores fade over this many blocks (EMA-like)
     seed: int = 7
     owner_coldkey: str = field(default="")
     block: int = 0
@@ -101,7 +102,9 @@ class SimulatedSubnet:
         if slot.validator:
             return 0.0
         if slot.dark_from is not None and block >= slot.dark_from:
-            return 0.0
+            if self.decay_blocks <= 0:
+                return 0.0
+            return slot.quality * max(0.0, 1.0 - (block - slot.dark_from) / self.decay_blocks)
         return slot.quality
 
     def _incentives(self, block: int) -> dict[int, float]:

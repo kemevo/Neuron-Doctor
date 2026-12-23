@@ -87,10 +87,12 @@ def check(
     *,
     role: str = "auto",
     history: Sequence[SubnetSnapshot] = (),
+    order: list[NeuronRecord] | None = None,
+    rate: float | None = None,
 ) -> HealthReport:
     findings: list[Finding] = []
     n = snap.by_hotkey(hotkey)
-    risk = assess(snap, hotkey, history)
+    risk = assess(snap, hotkey, history, order=order, rate=rate)
     if n is None:
         last_seen = None
         for s in sorted(history, key=lambda s: s.block, reverse=True):
