@@ -1,6 +1,7 @@
 # `docker compose up -d collector` runs the collector alone.
 # `docker compose --profile dashboard up -d` adds Prometheus and Grafana
 # (Grafana listens on 127.0.0.1:3000 only; reach it through an SSH tunnel).
+# `docker compose --profile web up -d web` adds the web app on 127.0.0.1:8081.
 services:
   collector:
     build: .
@@ -53,6 +54,31 @@ services:
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     mem_limit: 384m
+    cpus: 0.5
+    logging: *logging
+
+  web:
+    image: neuron-doctor:local
+    container_name: neuron-doctor-web
+    profiles: ["web"]
+    restart: unless-stopped
+    # Local only: put a reverse proxy or tunnel in front to publish it.
+    ports:
+      - "127.0.0.1:8081:8080"
+    command: ["web", "--db", "/data/neuron-doctor.sqlite", "--host", "0.0.0.0",
+              "--port", "8080", "--accuracy", "/data/accuracy.json",
+              "--replay", "/data/replay.json"]
+    volumes:
+      # Not :ro: SQLite readers of a WAL database need the -shm file. The app
+      # itself opens the database read-only (mode=ro), so it cannot write.
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    mem_limit: 256m
     cpus: 0.5
     logging: *logging
 
