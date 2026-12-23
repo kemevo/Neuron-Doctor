@@ -474,9 +474,9 @@ function simTable(s) {
 async function timelineView(netuid, hotkey) {
   const t = await api("timeline/" + netuid + "/" + hotkey);
   if (!t.events.length) return el("p", { class: "muted" }, "Nothing has changed for this hotkey in the last week of recording.");
-  const sevOfKind = (k) => /dereg|evict|lost|stopped|zero|drop/.test(k) ? "critical" : /immun|rank|warn|fell|down/.test(k) ? "warn" : /regist|gain|rose|up/.test(k) ? "ok" : "";
+  const sevOfKind = (k) => /left_eviction|recover|restor/.test(k) ? "ok" : /dereg|evict|lost|stopped|zero|drop/.test(k) ? "critical" : /immun|rank|warn|fell|down/.test(k) ? "warn" : /regist|gain|rose|up/.test(k) ? "ok" : "";
   const val = (v) => typeof v === "number" && !Number.isInteger(v) ? +v.toPrecision(4) : typeof v === "object" ? JSON.stringify(v) : v;
-  const detail = (o) => Object.entries(o || {}).map(([k, v]) => el("span", {}, k.replace(/_/g, " ") + " ", el("b", {}, String(val(v)))));
+  const detail = (o) => Object.entries(o || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => el("span", {}, k.replace(/_/g, " ") + " ", el("b", {}, String(val(v)))));
   return el("div", { class: "tl" }, [...t.events].reverse().map((e) => el("div", { class: "tl-item " + sevOfKind(e.kind) },
     el("div", { class: "row" }, el("b", {}, fmt.code(e.kind)), el("span", { class: "mono faint small" }, fmt.time(e.at) + " · block " + e.block)),
     el("div", { class: "ev" }, detail(e.detail)))));
