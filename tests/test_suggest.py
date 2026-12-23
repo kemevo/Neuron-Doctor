@@ -13,7 +13,8 @@ def test_suggest_picks_risk_mid_and_validator_and_round_trips():
     targets = suggest_targets(snap)
     labels = [t.label for t in targets]
     assert labels == ["sn99-at-risk", "sn99-mid-miner", "sn99-top-validator"]
-    assert targets[0].hotkey == eviction_order(snap)[0].hotkey
+    miners_in_line = [n for n in eviction_order(snap) if not n.validator_permit]
+    assert targets[0].hotkey == miners_in_line[4].hotkey
     assert snap.by_hotkey(targets[2].hotkey).validator_permit
     cfg = parse_config(yaml.safe_load(to_yaml(targets)))
     assert [w.hotkey for w in cfg.watch] == [t.hotkey for t in targets]

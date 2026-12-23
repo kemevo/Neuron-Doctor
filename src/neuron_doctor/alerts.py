@@ -26,6 +26,11 @@ from .models import SubnetSnapshot
 SUBNET_WIDE_CODES = {"ZERO_INCENTIVE", "LOW_INCENTIVE", "NO_VALIDATOR_WEIGHTS"}
 SUBNET_WIDE_FRACTION = 0.5
 IMMEDIATE_CODES = {"NOT_REGISTERED"}
+# What it means when a finding goes away, when "resolved" would mislead.
+CLOSE_TITLES = {
+    "IMMUNITY_ENDING": "Immunity has ended: the eviction rule now applies to this neuron",
+    "NOT_REGISTERED": "Registered on the subnet again",
+}
 
 
 @dataclass
@@ -124,8 +129,9 @@ class AlertEngine:
             if st.absent[code] >= self.clear or code == "NOT_REGISTERED":
                 finding = st.open.pop(code)
                 st.absent.pop(code)
+                title = CLOSE_TITLES.get(code, f"Resolved: {finding.title}")
                 out.append(Alert("close", report.netuid, report.hotkey, code, "info",
-                                 report.block, at, f"Resolved: {finding.title}"))
+                                 report.block, at, title))
         return out
 
     @staticmethod

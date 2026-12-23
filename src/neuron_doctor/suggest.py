@@ -1,6 +1,7 @@
 """Pick demo / starter watch targets from recorded data.
 
-For each subnet: the miner closest to eviction (non-immune, lowest emission),
+For each subnet: a miner near the front of the eviction line (5th by default,
+so a warning can come before the eviction itself),
 a mid-table miner, and the validator with the most stake. All are public
 hotkeys taken from the newest snapshot; nothing here is synthetic.
 """
@@ -12,11 +13,12 @@ from .models import SubnetSnapshot
 from .risk import eviction_order
 
 
-def suggest_targets(snap: SubnetSnapshot) -> list[WatchTarget]:
+def suggest_targets(snap: SubnetSnapshot, at_risk_place: int = 5) -> list[WatchTarget]:
     out: list[WatchTarget] = []
     order = [n for n in eviction_order(snap) if not n.validator_permit]
     if order:
-        out.append(WatchTarget(snap.netuid, order[0].hotkey, f"sn{snap.netuid}-at-risk", "miner"))
+        pick = order[min(max(at_risk_place, 1), len(order)) - 1]
+        out.append(WatchTarget(snap.netuid, pick.hotkey, f"sn{snap.netuid}-at-risk", "miner"))
     miners = sorted(
         (n for n in snap.neurons if not n.validator_permit), key=lambda n: n.emission_rao
     )
