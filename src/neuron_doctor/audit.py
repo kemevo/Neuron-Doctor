@@ -25,6 +25,7 @@ class EvictionCheck:
     category: str
     immunity_left: int  # blocks, at the last snapshot that had it
     rank: int | None  # place in the computed eviction order (1 = next)
+    rank_by_pruning_score: int | None  # same candidates, ordered by the chain's pruning score
     candidates: int
     immunity_period: int
     immunity_period_changed: bool
@@ -38,16 +39,19 @@ class AuditResult:
 
     def summary(self) -> dict:
         cats = Counter(c.category for c in self.checks)
-        ranks = Counter(
-            ("1" if c.rank == 1 else "2-3" if c.rank and c.rank <= 3 else
-             "4-10" if c.rank and c.rank <= 10 else "over 10" if c.rank else "not ranked")
-            for c in self.checks if c.category == "not_immune"
-        )
+        def bucket(r):
+            return ("1" if r == 1 else "2-3" if r and r <= 3 else
+                    "4-10" if r and r <= 10 else "over 10" if r else "not ranked")
+
+        normal = [c for c in self.checks if c.category == "not_immune"]
+        ranks = Counter(bucket(c.rank) for c in normal)
+        pruning = Counter(bucket(c.rank_by_pruning_score) for c in normal)
         return {
             "netuid": self.netuid,
             "deregistrations": len(self.checks),
             "by_category": dict(sorted(cats.items())),
             "rank_when_last_seen_not_immune": dict(sorted(ranks.items())),
+            "rank_by_pruning_score_not_immune": dict(sorted(pruning.items())),
         }
 
 
@@ -84,8 +88,12 @@ def audit(snapshots: Iterable[SubnetSnapshot]) -> AuditResult:
                         if immunity_left(x, prev) == 0 and x.uid not in owner_immune_uids(prev)
                     ]
                     protected = owner_immune_uids(prev)
+                    by_pruning = sorted(
+                        order, key=lambda x: (x.pruning_score, x.block_at_registration, x.uid)
+                    )
                 left = immunity_left(old, prev)
                 rank = next((i + 1 for i, c in enumerate(order) if c.uid == old.uid), None)
+                prank = next((i + 1 for i, c in enumerate(by_pruning) if c.uid == old.uid), None)
                 if seen[old.hotkey] < 2:
                     cat = "seen_once"
                 elif old.uid in protected:
@@ -101,6 +109,7 @@ def audit(snapshots: Iterable[SubnetSnapshot]) -> AuditResult:
                 result.checks.append(EvictionCheck(
                     hotkey=old.hotkey, uid=old.uid, last_seen_block=prev.block,
                     gone_by_block=snap.block, category=cat, immunity_left=left, rank=rank,
+                    rank_by_pruning_score=prank,
                     candidates=len(order), immunity_period=prev.immunity_period,
                     immunity_period_changed=prev.immunity_period != snap.immunity_period,
                     owner_immune=old.uid in protected,
