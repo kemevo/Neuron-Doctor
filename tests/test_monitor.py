@@ -1,0 +1,83 @@
+from neuron_doctor.config import WatchTarget
+from neuron_doctor.fake import SimulatedSubnet
+from neuron_doctor.monitor import Monitor
+from neuron_doctor.notify import LogNotifier, TelegramNotifier, _chunks
+from neuron_doctor.store import Store
+
+
+def test_monitor_alerts_once_for_a_dark_miner_and_includes_a_cause(tmp_path):
+    sim = SimulatedSubnet(registrations_every=100_000, decay_blocks=300)
+    hk = sim.hotkey_of(15)
+    store = Store(tmp_path / "db.sqlite")
+    notifier = LogNotifier()
+    mon = Monitor(store, [WatchTarget(sim.netuid, hk, "my-miner")], notifier, daily_report=False)
+    for i in range(20):
+        if i == 8:
+            sim.make_dark(15, sim.block)
+        store.save(sim.snapshot())
+        mon.poll()
+        sim.advance(100)
+    texts = "\n".join(notifier.sent)
+    assert "my-miner" in texts
+    assert texts.count("No validator is setting weight on this miner") == 1  # one per incident
+    assert "likely cause" in texts
+
+
+def test_restart_does_not_repeat_open_alerts(tmp_path):
+    sim = SimulatedSubnet(registrations_every=100_000)
+    hk = sim.make_dark(15, sim.start_block)
+    store = Store(tmp_path / "db.sqlite")
+    for _ in range(5):
+        store.save(sim.snapshot())
+        sim.advance(100)
+    first = LogNotifier()
+    m1 = Monitor(store, [WatchTarget(sim.netuid, hk)], first, daily_report=False)
+    m1.prime()
+    assert first.sent == []  # priming is silent
+    store.save(sim.snapshot())
+    m1.poll()
+    assert first.sent == []  # alerts were already open before the restart
+
+
+def test_daily_report(tmp_path):
+    sim = SimulatedSubnet(registrations_every=100_000)
+    store = Store(tmp_path / "db.sqlite")
+    store.save(sim.snapshot())
+    now = [0.0]
+    notifier = LogNotifier()
+    mon = Monitor(store, [WatchTarget(sim.netuid, sim.hotkey_of(20), "m")], notifier,
+                  clock=lambda: now[0])
+    mon.poll()
+    now[0] = 90_000
+    mon.poll()
+    assert any("daily report" in t for t in notifier.sent)
+
+
+class _Resp:
+    def __init__(self, code):
+        self.status_code = code
+
+
+class _Client:
+    def __init__(self, code=200):
+        self.code = code
+        self.posts = []
+
+    def post(self, url, json):
+        self.posts.append((url, json))
+        return _Resp(self.code)
+
+
+def test_telegram_notifier_posts_and_reports_failure(caplog):
+    client = _Client()
+    tg = TelegramNotifier("123:abc", "42", client=client)
+    assert tg.send("hello") is True
+    assert client.posts[0][1]["chat_id"] == "42"
+    bad = TelegramNotifier("123:abc", "42", client=_Client(403))
+    assert bad.send("x") is False
+    assert "123:abc" not in caplog.text  # the token never reaches the log
+
+
+def test_long_messages_are_split():
+    parts = _chunks("line\n" * 2000, 4000)
+    assert len(parts) == 3 and all(len(p) <= 4000 for p in parts)

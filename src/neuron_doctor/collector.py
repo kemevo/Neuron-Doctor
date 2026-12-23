@@ -33,6 +33,7 @@ class Collector:
         heartbeat_path: str | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.time,
+        on_cycle: Callable[[dict[int, str]], None] | None = None,
     ):
         if not netuids:
             raise ValueError("nothing to collect: no netuids configured")
@@ -45,6 +46,7 @@ class Collector:
         self._sleep = sleep
         self._clock = clock
         self._stop = False
+        self.on_cycle = on_cycle
         self.consecutive_failures: dict[int, int] = {n: 0 for n in self.netuids}
 
     def stop(self, *_args) -> None:
@@ -73,6 +75,11 @@ class Collector:
                 results[netuid] = f"error: {exc}"
                 log.warning("netuid %s: %s", netuid, exc)
         self._heartbeat(results)
+        if self.on_cycle is not None:
+            try:
+                self.on_cycle(results)
+            except Exception:  # noqa: BLE001 - monitoring must never stop collection
+                log.exception("monitor hook failed")
         return results
 
     def run(self, max_cycles: int | None = None) -> None:

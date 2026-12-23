@@ -97,3 +97,16 @@ def test_backfill_retries_transient_errors(tmp_path):
     col = Collector(Flaky(), store, [1], interval_blocks=1000, sleep=lambda s: None)
     saved = col.backfill(1, days=0.5)
     assert saved == len(range(sim.block - 1000, sim.block - 3600, -1000))
+
+
+def test_on_cycle_hook_errors_do_not_stop_collection(tmp_path):
+    chain = FakeChain([SimulatedSubnet(netuid=1)])
+    seen = []
+
+    def hook(results):
+        seen.append(results)
+        raise RuntimeError("boom")
+
+    store, col = _collector(tmp_path, chain, [1], on_cycle=hook)
+    assert col.collect_once() == {1: "saved"}
+    assert seen == [{1: "saved"}]

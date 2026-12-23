@@ -50,6 +50,25 @@ def _source(cfg: Config):
         raise typer.Exit(2) from exc
 
 
+def _monitor(cfg: Config, store: Store):
+    from .monitor import Monitor
+    from .notify import LogNotifier, TelegramNotifier
+
+    notifier = LogNotifier()
+    if cfg.telegram.enabled:
+        token, chat = cfg.telegram.token(), cfg.telegram.chat_id()
+        if token and chat:
+            notifier = TelegramNotifier(token, chat)
+        else:
+            console.print(
+                f"[yellow]telegram enabled but {cfg.telegram.token_env} or "
+                f"{cfg.telegram.chat_id_env} is not set; alerts go to the log[/yellow]"
+            )
+    monitor = Monitor(store, cfg.watch, notifier)
+    monitor.prime()
+    return monitor
+
+
 @app.command()
 def collect(
     config: Path = typer.Option("config.yaml", "--config", "-c", help="YAML config file."),
@@ -69,6 +88,7 @@ def collect(
         console.print("[red]no subnets to collect: set collect.netuids or watch[/red]")
         raise typer.Exit(2)
     store = Store(cfg.db_path)
+    monitor = _monitor(cfg, store) if cfg.watch and not once else None
     collector = Collector(
         _source(cfg),
         store,
@@ -76,6 +96,7 @@ def collect(
         interval_blocks=cfg.collect.interval_blocks,
         with_weights=cfg.collect.with_weights,
         heartbeat_path=cfg.heartbeat_path,
+        on_cycle=(lambda _r: monitor.poll()) if monitor else None,
     )
     if backfill_days > 0:
         for netuid in netuids:
