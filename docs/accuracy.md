@@ -13,9 +13,16 @@ mainnet data.
 2. `neuron-doctor replay` feeds those snapshots, in order, through the same
    health checks and alert engine that run live, watching every hotkey on the
    subnet.
-3. A **deregistration** is a UID whose hotkey changed between two snapshots.
-4. A deregistration is **scored** when the hotkey was seen in at least two
-   snapshots and was past its immunity when last seen, or its immunity ran out
+3. A **deregistration** is a UID whose hotkey changed between two snapshots,
+   or whose hotkey stayed the same but registered again (a new registration
+   block).
+4. Everything is counted **per registration**, `(hotkey, registration block)`:
+   a hotkey that is evicted and registers again starts a new life, and a
+   warning from the earlier life does not count for a later eviction. (Until
+   24 December 2026 warnings were matched by hotkey alone; the report keeps
+   that count as `matched_by_hotkey` so the difference can be seen.)
+   A deregistration is **scored** when that registration was seen in at least
+   two snapshots and was past its immunity when last seen, or its immunity ran out
    before the next snapshot. The others are counted and reported as excluded,
    with the reason.
 5. **Warned before** (recall) counts scored deregistrations that had an open
@@ -80,6 +87,29 @@ was rarely in the first ten. Emission is the right
 key. On subnet 13, 127 of 752 evictions came from beyond tenth place: emissions
 there are within a fraction of a percent of each other, so the order shuffles
 every epoch and a place in line is a weak guide.
+
+## Prospective test
+
+The replay above uses rules that were tuned on the same recorded data. The
+prospective test measures them on blocks they have never seen:
+
+- `neuron-doctor prospective run` follows the collector's database. Its first
+  run writes `manifest.json` with the git commit and thresholds, and the head
+  block of each subnet; only snapshots after those blocks are judged. It runs
+  from its own Docker image built from that commit (`neuron-doctor:prospective`),
+  so later deploys of the app do not change the rules, and it refuses to
+  continue a log with any other commit.
+- Every eviction warning is appended to `log.jsonl` the moment it is made, with
+  the wall-clock time, the block, the registration and the place in line.
+  Evictions and every processed snapshot are logged too. Each line carries the
+  hash of the line before, so editing or removing a line later breaks the chain.
+- It watches every miner and sends no notification.
+- `neuron-doctor prospective score` reads the log alone. It uses the same
+  per-registration rules as the replay; a warning whose 48 hours have not
+  passed is **pending**, and gaps in the collector's snapshots are listed.
+
+The web accuracy page shows the two results apart, and the prospective numbers
+are never recomputed from the database.
 
 ## Known limits
 

@@ -710,10 +710,30 @@ function barChart(rows, { max = 1, fmtv = (v) => fmt.pct(v), color = "accent", l
   return s;
 }
 
+// The prospective test, kept apart from the replay: warnings logged when they were made.
+function prospectiveBlock(p) {
+  if (!p) return null;
+  const t = p.totals || {};
+  const gaps = (p.subnets || []).reduce((n, s) => n + (s.gaps || []).length, 0);
+  const commit = (p.engine_commit || "").slice(0, 7);
+  return [el("h2", {}, "Prospective test: frozen rules, new blocks only"),
+    el("p", { class: "muted" }, "Since " + (p.started_at || "").replace("T", " ").replace("Z", " UTC") + ", the rules as of commit " + commit +
+      " follow every miner on each new snapshot and log each eviction warning the moment it is made, before anyone knows how it ends. " +
+      "Nothing is recomputed afterwards, and no notification is sent. A warning counts as right or wrong only once its 48 hours have passed."),
+    el("div", { class: "grid g4" },
+      kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " evictions warned so far", t.evaluated ? "ok" : ""),
+      kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
+      kpi(fmt.int(t.pending), "warnings whose 48 hours are not over yet"),
+      kpi(p.log_intact ? "intact" : "broken", "hash chain of the log (" + fmt.int(p.log_records) + " records)" + (gaps ? ", " + gaps + " collector gaps" : ""), p.log_intact ? "ok" : "critical")),
+    el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "/api/prospective", download: "neuron-doctor-prospective.json" }, "Download the score"),
+      commit ? el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/tree/" + p.engine_commit, rel: "noopener" }, "Frozen rules on GitHub") : null)];
+}
+
 async function accuracy() {
   busy("Loading the accuracy report…");
   let a;
-  try { a = await api("accuracy"); } catch (e) { fail(e); return; }
+  let pro = null;
+  try { [a, pro] = await Promise.all([api("accuracy"), api("prospective").catch(() => null)]); } catch (e) { fail(e); return; }
   const subs = a.subnets || [];
   const judged = subs.reduce((t, s) => t + (s.eviction_warnings_judged || 0), 0);
   const unneeded = subs.reduce((t, s) => t + (s.unnecessary_warnings || 0), 0);
@@ -755,6 +775,12 @@ async function accuracy() {
         el("td", { class: "num" }, fmt.pct(s.incident_precision, 1)),
         el("td", { class: "num" }, fmt.range(s.median_lead_hours, s.median_lead_hours_upper)),
         el("td", { class: "num" }, fmt.n(s.unnecessary_per_hotkey_week, 2))))))),
+    a.matched_by_hotkey ? el("div", { class: "notice mt" }, "Every count is per registration: a hotkey that is evicted and registers again starts over, " +
+      "and an earlier warning does not count for the later eviction. Counted the old way, by hotkey alone, the same run gives recall " +
+      fmt.pct(a.matched_by_hotkey.recall, 1) + " (" + fmt.int(a.matched_by_hotkey.warned) + " of " + fmt.int(a.matched_by_hotkey.scored) +
+      ") and precision " + fmt.pct(a.matched_by_hotkey.precision_alerts, 1) + " per alert / " + fmt.pct(a.matched_by_hotkey.precision_incidents, 1) +
+      " per incident.") : null,
+    prospectiveBlock(pro),
     Object.keys(excluded).length ? [el("h2", {}, "Left out of the score"),
       el("ul", {}, Object.entries(excluded).map(([k, v]) => el("li", {}, el("b", { class: "num" }, v), " " + (reasons[k] || fmt.code(k)))))] : null,
     el("h2", {}, "Method and limits"),

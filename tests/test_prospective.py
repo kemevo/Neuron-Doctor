@@ -68,3 +68,25 @@ def test_frozen_rules_and_a_broken_chain_are_caught(tmp_path):
     lines[0] = json.dumps(first)
     (out / "log.jsonl").write_text("\n".join(lines) + "\n")
     assert read_log(out / "log.jsonl")[1] is False
+
+
+def test_web_serves_the_prospective_score(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from neuron_doctor.web.api import create_app
+
+    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        store.save(sim.snapshot())
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    with Store(db) as store:
+        for _ in range(3):
+            sim.advance(100)
+            store.save(sim.snapshot())
+    rec.poll()
+    c = TestClient(create_app(str(db), prospective_path=str(out), per_minute=1000))
+    p = c.get("/api/prospective").json()
+    assert p["engine_commit"] == "abc123" and p["log_intact"] is True
+    bare = TestClient(create_app(str(db), per_minute=1000))
+    assert bare.get("/api/prospective").status_code == 404

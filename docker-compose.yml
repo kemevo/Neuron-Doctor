@@ -68,7 +68,7 @@ services:
       - "127.0.0.1:8081:8080"
     command: ["web", "--db", "/data/neuron-doctor.sqlite", "--host", "0.0.0.0",
               "--port", "8080", "--accuracy", "/data/accuracy.json",
-              "--replay", "/data/replay.json"]
+              "--replay", "/data/replay.json", "--prospective", "/data/prospective"]
     volumes:
       # Not :ro: SQLite readers of a WAL database need the -shm file. The app
       # itself opens the database read-only (mode=ro), so it cannot write.

@@ -729,6 +729,7 @@ def web_cmd(
     port: int = typer.Option(8080),
     accuracy: Path = typer.Option(None, help="Replay results JSON for the accuracy page."),
     replay: Path = typer.Option(None, help="export-replay JSON for the replay page."),
+    prospective: Path = typer.Option(None, help="Folder of the prospective log."),
 ) -> None:
     """Serve the read-only web app and JSON API."""
     import uvicorn
@@ -739,7 +740,8 @@ def web_cmd(
         console.print(f"[red]no database at {db}[/red]")
         raise typer.Exit(2)
     app_ = create_app(str(db), accuracy_path=str(accuracy) if accuracy else None,
-                      replay_path=str(replay) if replay else None)
+                      replay_path=str(replay) if replay else None,
+                      prospective_path=str(prospective) if prospective else None)
     uvicorn.run(app_, host=host, port=port, proxy_headers=True, log_level="warning")
 
 

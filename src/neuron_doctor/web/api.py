@@ -65,6 +65,7 @@ def create_app(
     *,
     accuracy_path: str | None = None,
     replay_path: str | None = None,
+    prospective_path: str | None = None,
     per_minute: int = 60,
 ):
     from fastapi import FastAPI, HTTPException, Request
@@ -198,6 +199,22 @@ def create_app(
     def accuracy() -> Any:
         """Replay of every recorded deregistration: recall, precision, lead time."""
         return static_json(accuracy_path, "accuracy report")
+
+    @app.get("/api/prospective")
+    def prospective() -> Any:
+        """The prospective test: warnings logged when made by frozen rules, scored later."""
+        from ..prospective import score
+
+        if not prospective_path or not (Path(prospective_path) / "manifest.json").exists():
+            raise HTTPException(404, "no prospective log yet")
+        hit = cache.get("prospective")
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        if not (Path(prospective_path) / "log.jsonl").exists():
+            raise HTTPException(404, "the prospective log has no records yet")
+        out = score(prospective_path)
+        cache["prospective"] = (time.time(), out)
+        return out
 
     @app.get("/api/accuracy.csv", response_class=PlainTextResponse)
     def accuracy_csv():
