@@ -1,0 +1,283 @@
+"""Health checks for one hotkey on one subnet.
+
+Each check returns a :class:`Finding` that carries the exact values it rests
+on (block, value, threshold). Thresholds are named constants so the README,
+the tests and the report all agree on them.
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .models import NeuronRecord, SubnetSnapshot
+from .risk import BLOCKS_PER_DAY, assess
+
+CRITICAL, WARN, INFO = "critical", "warn", "info"
+
+IMMUNITY_WARN_BLOCKS = BLOCKS_PER_DAY  # warn when less than ~1 day of immunity is left
+EVICTION_WARN_RANK = 3  # warn when among the next 3 to be evicted ...
+EVICTION_WARN_FRACTION = 0.02  # ... or in the bottom 2% of candidates
+EVICTION_CRITICAL_HOURS = 24.0
+LOW_INCENTIVE_RATIO = 0.25  # incentive below 25% of the miner median
+DEFAULT_ACTIVITY_CUTOFF = 5000  # blocks; used when the subnet does not report one
+STALE_WEIGHTS_FRACTION = 0.5  # warn at half the activity cutoff
+VTRUST_GAP = 0.2  # warn when VTrust is this far below the validator median
+
+SCORE_PENALTY = {CRITICAL: 40, WARN: 15, INFO: 0}
+
+
+@dataclass
+class Finding:
+    code: str
+    severity: str
+    title: str
+    evidence: dict[str, Any] = field(default_factory=dict)
+    suggestion: str = ""
+
+
+@dataclass
+class HealthReport:
+    netuid: int
+    hotkey: str
+    block: int
+    role: str
+    uid: int | None
+    findings: list[Finding]
+    metrics: dict[str, Any]
+
+    @property
+    def score(self) -> int:
+        """Heuristic 0-100: 100 minus 40 per critical and 15 per warning finding."""
+        return max(0, 100 - sum(SCORE_PENALTY[f.severity] for f in self.findings))
+
+    @property
+    def worst(self) -> str:
+        for level in (CRITICAL, WARN, INFO):
+            if any(f.severity == level for f in self.findings):
+                return level
+        return "ok"
+
+
+def infer_role(n: NeuronRecord, requested: str = "auto") -> str:
+    if requested in {"miner", "validator"}:
+        return requested
+    if n.validator_permit or (n.dividends > 0 and n.incentive == 0):
+        return "validator"
+    return "miner"
+
+
+def _median(values: Sequence[float]) -> float:
+    return statistics.median(values) if values else 0.0
+
+
+def activity_cutoff(snap: SubnetSnapshot) -> int:
+    value = snap.hyperparams.get("activity_cutoff")
+    try:
+        return int(value) if value else DEFAULT_ACTIVITY_CUTOFF
+    except (TypeError, ValueError):
+        return DEFAULT_ACTIVITY_CUTOFF
+
+
+def check(
+    snap: SubnetSnapshot,
+    hotkey: str,
+    *,
+    role: str = "auto",
+    history: Sequence[SubnetSnapshot] = (),
+) -> HealthReport:
+    findings: list[Finding] = []
+    n = snap.by_hotkey(hotkey)
+    risk = assess(snap, hotkey, history)
+    if n is None:
+        last_seen = None
+        for s in sorted(history, key=lambda s: s.block, reverse=True):
+            if s.by_hotkey(hotkey) is not None:
+                last_seen = s.block
+                break
+        findings.append(
+            Finding(
+                "NOT_REGISTERED",
+                CRITICAL,
+                "Hotkey is not registered on this subnet",
+                {"block": snap.block, "last_seen_block": last_seen},
+                "If it was registered before, it was evicted: register again only after "
+                "fixing the cause, or it will be evicted again once immunity ends.",
+            )
+        )
+        return HealthReport(snap.netuid, hotkey, snap.block, role, None, findings, {})
+
+    role = infer_role(n, role)
+    miners = [m for m in snap.neurons if not m.validator_permit]
+    validators = [v for v in snap.neurons if v.validator_permit]
+    metrics: dict[str, Any] = {
+        "uid": n.uid,
+        "incentive": n.incentive,
+        "dividends": n.dividends,
+        "emission_rao": n.emission_rao,
+        "immunity_blocks_left": risk.immunity_blocks_left,
+        "eviction_rank": risk.rank,
+        "eviction_candidates": risk.candidates,
+        "registrations_per_day": round(risk.registrations_per_day, 2),
+        "eviction_eta_hours": round(risk.eta_hours, 1) if risk.eta_hours else None,
+        "subnet_full": risk.subnet_full,
+    }
+
+    # --- registration, immunity, eviction (miners and validators alike) ----
+    if risk.immune and risk.immunity_blocks_left < IMMUNITY_WARN_BLOCKS:
+        findings.append(
+            Finding(
+                "IMMUNITY_ENDING",
+                WARN,
+                "Immunity ends in less than a day",
+                {
+                    "block": snap.block,
+                    "registered_at": n.block_at_registration,
+                    "immunity_period": snap.immunity_period,
+                    "blocks_left": risk.immunity_blocks_left,
+                },
+                "After immunity the lowest-emission neuron is evicted first; make sure "
+                "this one is earning before then.",
+            )
+        )
+    if risk.rank is not None and risk.subnet_full:
+        limit = max(EVICTION_WARN_RANK, int(risk.candidates * EVICTION_WARN_FRACTION))
+        if risk.rank <= limit:
+            soon = risk.eta_hours is not None and risk.eta_hours <= EVICTION_CRITICAL_HOURS
+            findings.append(
+                Finding(
+                    "EVICTION_RISK",
+                    CRITICAL if soon or risk.rank == 1 else WARN,
+                    f"Number {risk.rank} in line to be evicted",
+                    {
+                        "block": snap.block,
+                        "rank": risk.rank,
+                        "threshold_rank": limit,
+                        "candidates": risk.candidates,
+                        "emission_rao": n.emission_rao,
+                        "registrations_per_day": round(risk.registrations_per_day, 2),
+                        "eta_hours": round(risk.eta_hours, 1) if risk.eta_hours else None,
+                    },
+                    "The next registrations evict the lowest-emission non-immune neurons. "
+                    "Raise this neuron's emission or expect deregistration.",
+                )
+            )
+
+    if role == "miner":
+        incentives = [m.incentive for m in miners]
+        med = _median(incentives)
+        metrics["miner_median_incentive"] = med
+        if n.incentive == 0 and med > 0:
+            findings.append(
+                Finding(
+                    "ZERO_INCENTIVE",
+                    CRITICAL,
+                    "Earning no incentive while other miners do",
+                    {"block": snap.block, "incentive": 0.0, "miner_median": round(med, 6)},
+                    "Validators are scoring this miner at zero. Check that it is running, "
+                    "reachable and on the subnet's current code version.",
+                )
+            )
+        elif med > 0 and n.incentive < LOW_INCENTIVE_RATIO * med:
+            findings.append(
+                Finding(
+                    "LOW_INCENTIVE",
+                    WARN,
+                    "Incentive far below the subnet median",
+                    {
+                        "block": snap.block,
+                        "incentive": round(n.incentive, 6),
+                        "miner_median": round(med, 6),
+                        "ratio": round(n.incentive / med, 3),
+                        "threshold_ratio": LOW_INCENTIVE_RATIO,
+                    },
+                    "Compare your miner's output with the subnet's top miners and its "
+                    "latest release notes.",
+                )
+            )
+        weighted_peers = sum(1 for m in miners if (m.w_in_count or 0) > 0)
+        if n.w_in_count == 0 and weighted_peers > 0:
+            findings.append(
+                Finding(
+                    "NO_VALIDATOR_WEIGHTS",
+                    CRITICAL,
+                    "No validator is setting weight on this miner",
+                    {
+                        "block": snap.block,
+                        "validators_weighting": 0,
+                        "miners_with_weights": weighted_peers,
+                        "permitted_validators": len(validators),
+                    },
+                    "Validators cannot reach or do not accept this miner. Check the axon "
+                    "port from outside and the miner's logs for rejected requests.",
+                )
+            )
+        if n.axon is None:
+            findings.append(
+                Finding(
+                    "AXON_NOT_SERVED",
+                    WARN,
+                    "No axon endpoint is published on chain",
+                    {"block": snap.block, "axon": None},
+                    "Start the miner so it serves its axon (IP and port) to the chain.",
+                )
+            )
+    else:
+        cutoff = activity_cutoff(snap)
+        since = snap.block - n.last_update
+        metrics["blocks_since_weights"] = since
+        metrics["activity_cutoff"] = cutoff
+        if since > cutoff:
+            findings.append(
+                Finding(
+                    "WEIGHTS_INACTIVE",
+                    CRITICAL,
+                    "Weights older than the subnet's activity cutoff",
+                    {"block": snap.block, "last_update": n.last_update,
+                     "blocks_since": since, "activity_cutoff": cutoff},
+                    "The chain now treats this validator as inactive. Restart the "
+                    "validator and check its weight-setting logs.",
+                )
+            )
+        elif since > STALE_WEIGHTS_FRACTION * cutoff:
+            findings.append(
+                Finding(
+                    "WEIGHTS_STALE",
+                    WARN,
+                    "Weights have not been set for a while",
+                    {"block": snap.block, "last_update": n.last_update,
+                     "blocks_since": since, "threshold": int(STALE_WEIGHTS_FRACTION * cutoff)},
+                    "Check that the validator loop is running and can submit extrinsics.",
+                )
+            )
+        if not n.validator_permit:
+            findings.append(
+                Finding(
+                    "NO_VALIDATOR_PERMIT",
+                    WARN,
+                    "No validator permit: weights from this hotkey do not count",
+                    {"block": snap.block, "validator_permit": False},
+                    "Permits go to the top-staked neurons; more stake is needed.",
+                )
+            )
+        vtrusts = [v.vtrust for v in validators if v.vtrust is not None]
+        if n.vtrust is not None and vtrusts:
+            med = _median(vtrusts)
+            metrics["vtrust"] = n.vtrust
+            metrics["validator_median_vtrust"] = med
+            if n.vtrust < med - VTRUST_GAP:
+                findings.append(
+                    Finding(
+                        "LOW_VTRUST",
+                        WARN,
+                        "VTrust well below other validators",
+                        {"block": snap.block, "vtrust": round(n.vtrust, 3),
+                         "validator_median": round(med, 3), "gap_threshold": VTRUST_GAP},
+                        "Your weights disagree with consensus; check scoring code and "
+                        "that you run the subnet's current validator version.",
+                    )
+                )
+
+    return HealthReport(snap.netuid, hotkey, snap.block, role, n.uid, findings, metrics)

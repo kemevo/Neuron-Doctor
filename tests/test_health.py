@@ -1,0 +1,70 @@
+from neuron_doctor.fake import SimulatedSubnet
+from neuron_doctor.health import CRITICAL, check
+
+
+def codes(report):
+    return {f.code for f in report.findings}
+
+
+def test_healthy_miner_has_no_findings():
+    sim = SimulatedSubnet(seed=11)
+    sim.set_quality(20, 5.0)  # clearly a top miner
+    sim.advance(100)
+    report = check(sim.snapshot(), sim.hotkey_of(20))
+    assert report.role == "miner"
+    assert report.findings == []
+    assert report.score == 100
+
+
+def test_dark_miner_gets_evidence_backed_findings():
+    sim = SimulatedSubnet()
+    hk = sim.make_dark(12, sim.start_block + 10)
+    sim.advance(50)
+    report = check(sim.snapshot(), hk)
+    assert {"ZERO_INCENTIVE", "NO_VALIDATOR_WEIGHTS", "AXON_NOT_SERVED", "EVICTION_RISK"} <= codes(
+        report
+    )
+    evict = next(f for f in report.findings if f.code == "EVICTION_RISK")
+    assert evict.severity == CRITICAL and evict.evidence["rank"] == 1
+    assert all("block" in f.evidence for f in report.findings)
+    assert report.score == 0
+
+
+def test_evicted_hotkey_reports_last_seen_block():
+    sim = SimulatedSubnet()
+    hk = sim.make_dark(12, sim.start_block + 10)
+    history = []
+    for _ in range(4):
+        history.append(sim.snapshot())
+        sim.advance(50)
+    report = check(sim.snapshot(), hk, history=history)
+    assert codes(report) == {"NOT_REGISTERED"}
+    last_seen = max(s.block for s in history if s.by_hotkey(hk) is not None)
+    assert report.findings[0].evidence["last_seen_block"] == last_seen
+    assert last_seen < history[-1].block
+
+
+def test_stale_validator():
+    sim = SimulatedSubnet()
+    hk = sim.make_stale(1, sim.start_block)
+    sim.advance(3000)  # more than half the default activity cutoff
+    report = check(sim.snapshot(), hk)
+    assert report.role == "validator"
+    assert {"WEIGHTS_STALE", "LOW_VTRUST"} <= codes(report)
+
+
+def test_inactive_validator_past_cutoff():
+    sim = SimulatedSubnet()
+    hk = sim.make_stale(2, sim.start_block)
+    sim.advance(6000)
+    assert "WEIGHTS_INACTIVE" in codes(check(sim.snapshot(), hk))
+
+
+def test_new_miner_immunity_warning():
+    sim = SimulatedSubnet(immunity_period=7300)
+    sim.advance(200)
+    newest = [e for e in sim.events if e[1] == "registered"][-1][2]
+    sim.advance(1000)
+    report = check(sim.snapshot(), newest)
+    assert "IMMUNITY_ENDING" in codes(report)
+    assert "EVICTION_RISK" not in codes(report)
