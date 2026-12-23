@@ -40,6 +40,26 @@ class RateLimiter:
             return True
 
 
+def versioned(page: Path) -> str:
+    """The page with ``?v=<content hash>`` on each local script and stylesheet.
+
+    A CDN may keep static files in browsers for hours whatever the server says,
+    so each deploy needs new file addresses for visitors to get the new code.
+    """
+    import hashlib
+
+    html = page.read_text(encoding="utf-8")
+
+    def stamp(match: re.Match) -> str:
+        path = STATIC / match.group(2)
+        if not path.is_file():
+            return match.group(0)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+        return f'{match.group(1)}/static/{match.group(2)}?v={digest}"'
+
+    return re.sub(r'((?:src|href)=")/static/([\w./-]+\.(?:js|css|svg))"', stamp, html)
+
+
 def create_app(
     db_path: str,
     *,
@@ -48,7 +68,12 @@ def create_app(
     per_minute: int = 60,
 ):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+    from fastapi.responses import (
+        HTMLResponse,
+        JSONResponse,
+        PlainTextResponse,
+        RedirectResponse,
+    )
     from fastapi.staticfiles import StaticFiles
 
     app = FastAPI(title="Neuron Doctor", docs_url=None, redoc_url=None,
@@ -199,11 +224,11 @@ def create_app(
 
         @app.get("/", include_in_schema=False)
         def index():
-            return FileResponse(STATIC / "index.html")
+            return HTMLResponse(versioned(STATIC / "index.html"))
 
         if (STATIC / "next" / "index.html").exists():
             @app.get("/next", include_in_schema=False)
             def preview():
-                return FileResponse(STATIC / "next" / "index.html")
+                return HTMLResponse(versioned(STATIC / "next" / "index.html"))
 
     return app

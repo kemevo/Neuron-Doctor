@@ -242,7 +242,7 @@ async function subnetPage(netuid) {
     el("p", { class: "muted small" }, "The lowest-emission neuron outside immunity goes first. Time left assumes registrations keep their recent pace."),
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Place"), el("th", {}, "UID"), el("th", {}, "Hotkey"),
-        el("th", { class: "num" }, "Emission α/epoch"), el("th", { class: "num" }, "Registered"), el("th", { class: "num" }, "Time left"), el("th", {}, ""))),
+        el("th", { class: "num" }, "Emission (alpha/epoch)"), el("th", { class: "num" }, "Registered"), el("th", { class: "num" }, "Time left"), el("th", {}, ""))),
       el("tbody", {}, line.line.map((n) => el("tr", {},
         el("td", {}, tag("#" + n.place, n.place <= 1 ? "critical" : n.place <= 3 ? "warn" : "")),
         el("td", { class: "num" }, n.uid), el("td", { class: "mono small" }, fmt.short(n.hotkey)),
