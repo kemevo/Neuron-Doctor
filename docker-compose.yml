@@ -1,7 +1,8 @@
 # `docker compose up -d collector` runs the collector alone.
 # `docker compose --profile dashboard up -d` adds Prometheus and Grafana
 # (Grafana listens on 127.0.0.1:3000 only; reach it through an SSH tunnel).
-# `docker compose --profile web up -d web` adds the web app on 127.0.0.1:8081.
+# `docker compose --profile web up -d` adds the web app on 127.0.0.1:8081 and,
+# with CLOUDFLARE_TUNNEL_TOKEN in .env, publishes it through Cloudflare Tunnel.
 services:
   collector:
     build: .
@@ -80,6 +81,26 @@ services:
     cap_drop: ["ALL"]
     mem_limit: 256m
     cpus: 0.5
+    logging: *logging
+
+  tunnel:
+    # Cloudflare Tunnel: outbound only, no port opens on the server. The tunnel
+    # and its public hostname (pointing at http://web:8080) are set up in the
+    # Cloudflare dashboard; its token goes in .env as CLOUDFLARE_TUNNEL_TOKEN.
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: neuron-doctor-tunnel
+    profiles: ["web"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [web]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    mem_limit: 128m
+    cpus: 0.25
     logging: *logging
 
 volumes:
