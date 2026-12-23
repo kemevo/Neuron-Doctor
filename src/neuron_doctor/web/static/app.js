@@ -270,7 +270,9 @@ async function subnetPage(netuid) {
     staleNote(line.data));
   const explorer = el("div", {}, el("p", { class: "muted skeleton" }, "Loading every neuron…"));
   const rules = el("div", {});
-  app.append(el("h2", {}, "Every neuron"), explorer, el("h2", {}, "Rule changes"), rules);
+  const heat = el("div", {}, el("p", { class: "muted skeleton" }, "Loading registrations…"));
+  app.append(el("h2", {}, "Every neuron"), explorer, el("h2", {}, "When registrations happen"), heat, el("h2", {}, "Rule changes"), rules);
+  api("subnet/" + netuid + "/registrations").then((r) => put(heat, registrationHeatmap(r))).catch((e) => put(heat, el("p", { class: "err" }, e.message)));
   api("subnet/" + netuid + "/neurons").then((t) => put(explorer, neuronExplorer(t))).catch((e) => put(explorer, el("p", { class: "err" }, e.message)));
   api("subnet/" + netuid + "/changes").then((c) => put(rules, ruleChanges(c))).catch((e) => put(rules, el("p", { class: "err" }, e.message)));
 }
@@ -346,7 +348,7 @@ function ruleChanges(c) {
 }
 
 // ---------------------------------------------------------------- check
-async function check(hotkey, netuidWanted, tabWanted) {
+async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
   if (!SS58.test(hotkey)) { fail(new Error("That does not look like a public SS58 hotkey address.")); return; }
   busy("Looking for this hotkey on the recorded subnets…");
   let found;
@@ -362,12 +364,13 @@ async function check(hotkey, netuidWanted, tabWanted) {
   const body = el("div", {});
   const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Views" });
   const views = { diagnosis: ["Diagnosis", diagView], xray: ["Validator X-Ray", xrayView],
-    simulator: ["Survival simulator", simView], timeline: ["Timeline", timelineView] };
-  const show = (key) => {
+    simulator: ["Survival simulator", simView], compare: ["Compare", compareView], timeline: ["Timeline", timelineView] };
+  const atBlock = /^\d+$/.test(blockWanted || "") ? +blockWanted : null;
+  const show = (key, block) => {
     for (const b of tabs.children) b.setAttribute("aria-selected", String(b.dataset.key === key));
-    history.replaceState(null, "", "#/check/" + hotkey + "/" + pick.netuid + "/" + key);
+    history.replaceState(null, "", "#/check/" + hotkey + "/" + pick.netuid + "/" + key + (block ? "/" + block : ""));
     put(body, el("p", { class: "muted skeleton" }, "Loading…"));
-    views[key][1](pick.netuid, hotkey).then((v) => put(body, v)).catch((e) => put(body, el("p", { class: "err" }, e.message)));
+    views[key][1](pick.netuid, hotkey, block).then((v) => put(body, v)).catch((e) => put(body, el("p", { class: "err" }, e.message)));
   };
   for (const [key, [label]] of Object.entries(views)) {
     tabs.append(el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
@@ -380,21 +383,26 @@ async function check(hotkey, netuidWanted, tabWanted) {
     found.length > 1 ? el("p", { class: "small mt" }, "Also registered on: ", found.filter((f) => f !== pick).map((f) =>
       el("a", { class: "chip", href: "#/check/" + hotkey + "/" + f.netuid }, "SN" + f.netuid))) : null,
     tabs, body);
-  show(views[tabWanted] ? tabWanted : "diagnosis");
+  const first = views[tabWanted] ? tabWanted : "diagnosis";
+  show(first, first === "diagnosis" ? atBlock : null);
 }
 
 const etypeHelp = { "on-chain": "Read from the chain as stored at that block", calculated: "Worked out exactly from on-chain values",
   estimated: "A projection from recent history; it can turn out differently" };
 
-async function diagView(netuid, hotkey) {
-  const d = await api("diagnosis/" + netuid + "/" + hotkey);
+async function diagView(netuid, hotkey, block) {
+  const d = await api("diagnosis/" + netuid + "/" + hotkey + (block ? "?block=" + block : ""));
   const m = d.metrics || {};
   const r = d.eviction_risk || { level: "none" };
   const opScore = has(d.operational_score) ? d.operational_score : d.score;
   const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", none: "not registered" };
   const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", none: "" };
   const eta = has(m.eviction_eta_hours) ? "≈ " + fmt.hours(m.eviction_eta_hours) : null;
-  const wrap = el("div", { class: "stack" }, staleNote(d.data));
+  const wrap = el("div", { class: "stack" }, d.historical ? el("div", { class: "notice" },
+    el("b", {}, "Historical diagnosis · block " + fmt.int(d.historical.block)),
+    " · recorded " + fmt.time(d.historical.collected_at) + (d.historical.requested_block !== d.historical.block ?
+      " (the last snapshot at or before block " + fmt.int(d.historical.requested_block) + ")" : "") + ". ",
+    el("a", { href: "#/check/" + hotkey + "/" + netuid + "/diagnosis" }, "View current status →")) : staleNote(d.data));
   if (r.level === "critical" || r.level === "warn") {
     wrap.append(el("div", { class: "verdict " + r.level },
       el("b", {}, r.level === "critical" ? "Close to eviction: " : "Eviction warning: ", r.reason || ""),
@@ -448,8 +456,41 @@ async function diagView(netuid, hotkey) {
       f.suggestion ? el("div", { class: "small muted" }, f.suggestion) : null));
   }
   if (!d.findings.length) det.append(el("p", { class: "ok" }, "No problems found."));
-  wrap.append(el("h2", {}, "Evidence"), det, baselineBox(netuid, hotkey, d));
+  wrap.append(el("h2", {}, "Evidence"), det, d.historical ? null : baselineBox(netuid, hotkey, d), shareBox(netuid, hotkey, d));
   return wrap;
+}
+
+// Links and reports of a diagnosis; the block link keeps showing the same moment.
+function shareBox(netuid, hotkey, d) {
+  const base = location.origin + location.pathname + "#/check/" + hotkey + "/" + netuid + "/diagnosis";
+  const r = d.eviction_risk || {};
+  const md = ["## Neuron Doctor diagnosis", "",
+    "- Subnet " + netuid + ", UID " + d.uid + " (" + d.role + "), hotkey `" + hotkey + "`",
+    "- Block " + d.block + ", data recorded " + fmt.time(d.historical ? d.historical.collected_at : d.data.collected_at || null),
+    "- Operational health: " + d.operational_score + "/100",
+    "- Eviction risk: " + r.level + (r.rank ? " (place " + r.rank + " of " + r.candidates + ")" : ""),
+    "- " + d.headline, "",
+    ...(d.causes.length ? ["### Likely causes", ...d.causes.map((c) => "- **" + c.title + "** (" + c.confidence + "): " + c.explanation)] : []),
+    "", "Report at this block: " + base + "/" + d.block,
+    "Engine: " + (d.engine_commit ? "commit " + d.engine_commit.slice(0, 7) : "version not recorded")].join("\n");
+  const btn = (label, fn) => {
+    const b = el("button", { class: "ghost small", type: "button" }, label);
+    b.addEventListener("click", async () => {
+      try { await fn(); b.textContent = "Done"; } catch (_) { b.textContent = "Could not copy"; }
+      setTimeout(() => (b.textContent = label), 1600);
+    });
+    return b;
+  };
+  const copy = (t) => navigator.clipboard.writeText(t);
+  const json = () => {
+    const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" })),
+      download: "neuron-doctor-sn" + netuid + "-" + hotkey.slice(0, 8) + "-" + d.block + ".json" });
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+  return el("details", {}, el("summary", {}, "Share this diagnosis"),
+    el("p", { class: "small muted" }, "The block link keeps showing this moment for as long as the snapshot is kept; the live link always shows the latest data."),
+    el("div", { class: "row" }, btn("Copy live link", () => copy(base)), btn("Copy link at block " + d.block, () => copy(base + "/" + d.block)),
+      btn("Copy Markdown report", () => copy(md)), btn("Download JSON", json)));
 }
 
 // Personal baseline: kept in this browser only, compared with the next check.
@@ -506,7 +547,7 @@ async function xrayView(netuid, hotkey) {
     const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
     wrap.append(el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
-        el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Share of support"), el("th", {}, "Why"))),
+        el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},
         el("td", {}, "UID " + v.uid, el("div", { class: "mono faint small" }, fmt.short(v.hotkey))),
         el("td", {}, el("div", { class: "bars", title: "grey = earlier, blue = now" },
@@ -515,12 +556,150 @@ async function xrayView(netuid, hotkey) {
         el("td", { class: "num" }, v.weight_before.toFixed(4)), el("td", { class: "num" }, v.weight_now.toFixed(4)),
         el("td", {}, tag(v.status, sevs[v.status])),
         el("td", { class: "num" }, fmt.pct(v.share_of_previous_weight)),
+        el("td", { class: "num" }, fmt.pct(v.share_now, 1)),
         el("td", { class: "small muted" }, v.reason || "")))))));
+    wrap.append(concentrationBlock(x), lossSimulator(x));
   } else wrap.append(el("p", { class: "muted" }, "No validator weights recorded for this miner in the window."));
   if (x.commit_reveal) wrap.append(el("p", { class: "notice" }, "This subnet uses commit-reveal, so weights on chain lag the validators' current scores."));
   sizeBars(wrap);
   return wrap;
 }
+const concLevel = { high: "critical", moderate: "warn", low: "ok", none: "" };
+
+function concentrationBlock(x) {
+  const b = x.concentration_before || {}, n = x.concentration_now || {};
+  const row = (label, f, fmtv) => el("tr", {}, el("td", {}, label), el("td", { class: "num" }, has(b[f]) ? fmtv(b[f]) : "-"),
+    el("td", { class: "num" }, has(n[f]) ? fmtv(n[f]) : "-"));
+  const num = (v) => String(v), pct = (v) => fmt.pct(v);
+  return el("div", { class: "card" },
+    el("div", { class: "row spread" }, el("h3", { class: "mt0" }, "How concentrated is the support?"),
+      n.level && n.level !== "none" ? tag(n.level + " concentration", concLevel[n.level]) : null),
+    el("p", { class: "small muted" }, n.top1 >= 0.5 ? "More than half of this miner's stake-weighted support comes from one validator, so a change in that validator's scoring would move it a lot." :
+      "Support is each validator's weight on this miner times its stake. The effective count is 1 / HHI: eight validators giving equal support count as 8."),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Earlier"), el("th", { class: "num" }, "Now"))),
+      el("tbody", {}, row("Validators supporting it", "validators", num), row("Effective validators", "effective", num),
+        row("Largest validator's share", "top1", pct), row("Top 3 share", "top3", pct), row("Top 5 share", "top5", pct),
+        row("HHI", "hhi", num)))),
+    el("p", { class: "small faint" }, "A statistical dependency, not a sign of anything wrong: many miners are scored mostly by the largest validators. " +
+      "How validator weight turns into emission depends on the subnet's consensus, so this does not predict emission by itself."));
+}
+
+// What-if: some validators stop or cut their weight; how much of today's support is left.
+function lossSimulator(x) {
+  const vs = x.validators.filter((v) => v.share_now > 0).sort((a, b) => b.share_now - a.share_now);
+  if (!vs.length) return null;
+  const cut = el("select", { "aria-label": "Weight cut" }, [25, 50, 75, 100].map((c) => el("option", { value: c, selected: c === 100 ? "" : null }, c === 100 ? "stop scoring it" : "cut weight by " + c + "%")));
+  const boxes = vs.map((v) => el("input", { type: "checkbox", "data-share": v.share_now, "aria-label": "Validator UID " + v.uid }));
+  const out = el("div", { class: "kpi" });
+  const update = () => {
+    const f = +cut.value / 100;
+    const lost = boxes.reduce((t, b) => t + (b.checked ? +b.dataset.share * f : 0), 0);
+    put(out, el("b", {}, fmt.pct(Math.max(0, 1 - lost), 1)), el("span", {}, "of today's stake-weighted support left (" +
+      boxes.filter((b) => b.checked).length + " validator" + (boxes.filter((b) => b.checked).length === 1 ? "" : "s") + " changed)"));
+  };
+  const preset = (k) => () => { boxes.forEach((b, i) => (b.checked = i < k)); cut.value = "100"; update(); };
+  for (const b of boxes) b.addEventListener("change", update);
+  cut.addEventListener("change", update);
+  update();
+  return el("div", { class: "card" }, el("h3", { class: "mt0" }, "What if validators stop scoring it?"),
+    el("div", { class: "row" }, el("button", { class: "ghost small", type: "button", onclick: preset(1) }, "Largest stops"),
+      el("button", { class: "ghost small", type: "button", onclick: preset(2) }, "Top 2 stop"),
+      el("button", { class: "ghost small", type: "button", onclick: preset(3) }, "Top 3 stop"),
+      el("button", { class: "ghost small", type: "button", onclick: preset(0) }, "Reset"),
+      el("span", { class: "small" }, "Chosen validators:"), cut),
+    el("div", { class: "grid g2" }, out,
+      el("div", { class: "scroll" }, el("table", {}, el("tbody", {}, vs.slice(0, 12).map((v, i) => el("tr", {},
+        el("td", {}, el("label", {}, boxes[i], " UID " + v.uid)), el("td", { class: "num" }, fmt.pct(v.share_now, 1)))))))),
+    el("p", { class: "small faint" }, "Only the support that is directly measured. Losing a third of the weighted support does not mean losing a third of the emission: " +
+      "the subnet's consensus decides that, so no emission, place in line or time left is predicted here."));
+}
+
+async function compareView(netuid, hotkey) {
+  const input = el("input", { type: "text", placeholder: "Second hotkey on subnet " + netuid + " (optional)", class: "grow", spellcheck: "false", "aria-label": "Second hotkey" });
+  const out = el("div", {});
+  const run = async () => {
+    const other = input.value.trim();
+    if (other && !SS58.test(other)) { put(out, el("p", { class: "err" }, "That does not look like a public SS58 hotkey address.")); return; }
+    put(out, el("p", { class: "muted skeleton" }, "Comparing…"));
+    try { put(out, compareTable(await api("compare/" + netuid + "?a=" + hotkey + (other ? "&b=" + other : "")))); }
+    catch (e) { put(out, el("p", { class: "err" }, e.message)); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  run();
+  return el("div", { class: "stack" },
+    el("p", { class: "muted" }, "This neuron next to another one and next to groups of the same role on this subnet, all from the same snapshot."),
+    el("div", { class: "row" }, input, el("button", { type: "button", onclick: run }, "Compare")), out);
+}
+
+function compareTable(c) {
+  const g = c.groups;
+  const cols = [["This neuron", c.a], ...(c.b ? [["UID " + c.b.uid, c.b]] : []), ["Subnet median", g.subnet_median],
+    ["Top 10% by emission", g.top_10pct], ["Just outside the warning zone", g.just_outside_warning_zone]];
+  const f4 = (v) => +Number(v).toPrecision(4);
+  const rows = [["Operational health", "operational_score", String], ["Place in eviction line", "rank", String],
+    ["Time left", "eta_hours", (v) => "≈ " + fmt.hours(v)], ["Emission (α/epoch)", "emission_alpha", f4], ["Incentive", "incentive", f4],
+    ["Validators weighting it", "validators_weighting", String], ["Emission change, 24 h", "emission_change_pct_24h", (v) => fmt.sign(v)],
+    ["Immunity left", "immunity_hours", (v) => (v > 0 ? fmt.hours(v) : "ended")], ["Registered", "registered_hours_ago", (v) => fmt.hours(v) + " ago"]];
+  const cell = (o, k, fn) => el("td", { class: "num" }, o && has(o[k]) ? fn(o[k]) : "-");
+  const eff = (o) => el("td", { class: "num" }, o && o.concentration && has(o.concentration.effective) ? String(o.concentration.effective) : o && o.concentration ? "-" : "");
+  return el("div", { class: "stack" }, staleNote(c.data),
+    c.different_roles ? el("p", { class: "notice" }, "The two neurons have different roles, so the groups follow the first one's role (" + c.role + ").") : null,
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, ""), cols.map(([n, o]) => el("th", { class: "num" }, n, o && has(o.count) ? el("div", { class: "faint small" }, o.count + " " + c.role + "s") : null)))),
+      el("tbody", {}, [el("tr", {}, el("td", {}, "Eviction risk"), cols.map(([, o]) => el("td", { class: "num" }, o && o.eviction_risk ? o.eviction_risk : "")))],
+        rows.map(([label, k, fn]) => el("tr", {}, el("td", {}, label), cols.map(([, o]) => cell(o, k, fn)))),
+        el("tr", {}, el("td", {}, "Effective validators"), cols.map(([, o]) => eff(o)))))),
+    el("p", { class: "small faint" }, "Groups are medians over neurons of the same role on subnet " + c.netuid + " at block " + c.block +
+      ". The warning-zone group is the ten next in line after the last warned neuron. Values from different subnets are never mixed."));
+}
+
+// Registrations by weekday and hour, from the recorded snapshots.
+function registrationHeatmap(r) {
+  if (!r.hours || !r.hours.length) return el("p", { class: "muted" }, r.note || "No registrations recorded yet.");
+  const range = el("select", { "aria-label": "Range" }, [["7", "last 7 days"], ["14", "last 14 days"], ["0", "all recorded"]].map(([v, t]) => el("option", { value: v }, t)));
+  const zone = el("select", { "aria-label": "Time zone" }, [["utc", "UTC"], ["local", "your time"]].map(([v, t]) => el("option", { value: v }, t)));
+  const stat = el("select", { "aria-label": "Measure" }, [["mean", "mean per observed hour"], ["sum", "total"]].map(([v, t]) => el("option", { value: v }, t)));
+  const grid = el("div", {});
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const draw = () => {
+    const keep = +range.value ? r.to - +range.value * 86400 : r.from;
+    const sum = Array.from({ length: 7 }, () => Array(24).fill(0)), obs = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const bursts = Array.from({ length: 7 }, () => Array(24).fill(0));
+    for (const h of r.hours) {
+      if (h.t < keep) continue;
+      const d = new Date(h.t * 1000);
+      const wd = ((zone.value === "utc" ? d.getUTCDay() : d.getDay()) + 6) % 7, hr = zone.value === "utc" ? d.getUTCHours() : d.getHours();
+      if (!h.observed) continue;
+      obs[wd][hr] += 1; sum[wd][hr] += h.registrations; bursts[wd][hr] += h.burst ? 1 : 0;
+    }
+    const val = (d, h) => (stat.value === "sum" ? sum[d][h] : obs[d][h] ? sum[d][h] / obs[d][h] : null);
+    let max = 0;
+    for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) max = Math.max(max, val(d, h) || 0);
+    const t = el("table", { class: "heat" }, el("thead", {}, el("tr", {}, el("th", {}, ""), Array.from({ length: 24 }, (_, h) => el("th", {}, h % 3 ? "" : String(h).padStart(2, "0"))))),
+      el("tbody", {}, days.map((name, d) => el("tr", {}, el("th", {}, name), Array.from({ length: 24 }, (_, h) => {
+        const v = val(d, h);
+        const tip = name + " " + String(h).padStart(2, "0") + ":00" + (zone.value === "utc" ? " UTC" : "") + " · " +
+          (obs[d][h] ? sum[d][h] + " registrations in " + obs[d][h] + " observed hour" + (obs[d][h] === 1 ? "" : "s") +
+            (bursts[d][h] ? " · " + bursts[d][h] + " burst" + (bursts[d][h] === 1 ? "" : "s") : "") : "not observed");
+        return el("td", { class: v === null ? "none" : "", "data-heat": v === null ? "" : max ? v / max : 0, title: tip, "aria-label": tip },
+          bursts[d][h] ? "•" : "");
+      })))));
+    put(grid, el("div", { class: "scroll" }, t));
+    for (const c of t.querySelectorAll("[data-heat]")) if (c.dataset.heat !== "") c.style.setProperty("--heat", c.dataset.heat);
+  };
+  for (const s of [range, zone, stat]) s.addEventListener("change", draw);
+  draw();
+  return el("div", { class: "stack" },
+    el("div", { class: "row" }, range, zone, stat),
+    el("div", { class: "grid g4" }, kpi(fmt.int(r.registrations), "registrations seen"),
+      kpi(fmt.n(r.mean_per_observed_hour), "per observed hour on average"),
+      kpi(fmt.int(r.bursts), "burst hours (" + r.burst_threshold + "+ registrations, marked •)"),
+      kpi(fmt.int(r.observed_hours) + " / " + fmt.int(r.total_hours), "hours observed", r.observed_hours < r.total_hours ? "warn" : "ok")),
+    grid,
+    el("p", { class: "small faint" }, r.method + " Striped cells were never observed. The time-left estimate still uses the last three days' average rate; this view does not change it."));
+}
+
 // Width set from JS (CSSOM), because the CSP does not allow inline style attributes.
 function sizeBars(root) { for (const i of root.querySelectorAll("[data-w]")) i.style.width = Math.max(0, Math.min(1, +i.dataset.w)) * 100 + "%"; }
 
@@ -1056,7 +1235,7 @@ function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === parts[0]);
   window.scrollTo(0, 0);
-  if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3]);
+  if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3], parts[4]);
   if (parts[0] === "subnet" && parts[1]) return subnetPage(parts[1]);
   if (parts[0] === "replay") return replay();
   if (parts[0] === "accuracy") return accuracy();

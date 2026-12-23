@@ -296,6 +296,21 @@ class Store:
         ).fetchone()[0]
         return n * bpd / (head - start)
 
+    def snapshot_times(self, netuid: int) -> list[tuple[int, float]]:
+        """(block, collected_at) of every snapshot of a subnet, oldest first."""
+        return [tuple(r) for r in self._conn.execute(
+            "SELECT block, collected_at FROM snapshots WHERE netuid = ? ORDER BY block",
+            (netuid,))]
+
+    def registrations(self, netuid: int, start: int, end: int) -> list[tuple[str, int]]:
+        """Each registration seen in a snapshot, once: (hotkey, block_at_registration),
+        for registration blocks in (start, end]."""
+        return [tuple(r) for r in self._conn.execute(
+            "SELECT DISTINCT n.hotkey, n.block_at_registration FROM neurons n "
+            "JOIN snapshots s ON s.id = n.snapshot_id WHERE s.netuid = ? "
+            "AND n.block_at_registration > ? AND n.block_at_registration <= ? "
+            "ORDER BY n.block_at_registration", (netuid, start, end))]
+
     def latest_block(self, netuid: int) -> int | None:
         return self._conn.execute(
             "SELECT MAX(block) FROM snapshots WHERE netuid = ?", (netuid,)

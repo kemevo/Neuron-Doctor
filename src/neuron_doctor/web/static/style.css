@@ -255,3 +255,12 @@ button.chip.on { background: var(--accent); color: var(--bg); border-color: var(
 .etype { font-style: normal; font-size: 11px; font-family: var(--mono); color: var(--faint); margin-left: 4px; }
 .etype.estimated { color: var(--warn); }
 td .mono, td a { white-space: nowrap; }
+
+/* Registration heatmap: shade set from JS through --heat (0..1); striped = not observed. */
+.heat { border-collapse: separate; border-spacing: 2px; width: auto; }
+.heat th { font-size: 11px; color: var(--faint); font-weight: 500; padding: 0 2px; text-align: center; }
+.heat tbody th { text-align: right; padding-right: 6px; }
+.heat td { width: 22px; min-width: 22px; height: 20px; padding: 0; border-radius: 3px; text-align: center;
+  font-size: 11px; color: var(--fg); border: 0;
+  background: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 85% + 6%), var(--surface-2)); }
+.heat td.none { background: repeating-linear-gradient(45deg, var(--surface-2) 0 3px, var(--line) 3px 6px); }

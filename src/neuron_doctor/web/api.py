@@ -15,7 +15,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from .. import service
+from .. import analytics, service
 from ..store import Store
 
 SS58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{46,48}$")
@@ -187,6 +187,27 @@ def create_app(
         cache[key] = (time.time(), out)
         return out
 
+    @app.get("/api/subnet/{netuid}/registrations")
+    def subnet_registrations(netuid: int) -> dict:
+        """Registrations per UTC hour over the recorded range, unobserved hours marked."""
+        head = store().latest_block(netuid)
+        key = f"regs:{netuid}:{head}"
+        hit = cache.get(key)
+        if hit:
+            return hit[1]
+        out = analytics.registration_hours(store(), netuid)
+        for k in [k for k in cache if k.startswith(f"regs:{netuid}:")]:
+            cache.pop(k)
+        cache[key] = (time.time(), out)
+        return out
+
+    @app.get("/api/compare/{netuid}")
+    def compare(netuid: int, a: str, b: str | None = None) -> dict:
+        """Two neurons side by side from the same snapshot, with reference groups."""
+        table = subnet_neurons(netuid)
+        return answer(service.compare(store(), netuid, hotkey_ok(a),
+                                      hotkey_ok(b) if b else None, table=table))
+
     @app.get("/api/subnet/{netuid}/changes")
     def subnet_changes(netuid: int, days: float = 14.0) -> dict:
         """Changes to the subnet's registration, eviction and scoring settings."""
@@ -221,9 +242,13 @@ def create_app(
         return service.find_hotkey(store(), hotkey_ok(hotkey))
 
     @app.get("/api/diagnosis/{netuid}/{hotkey}")
-    def diagnosis(netuid: int, hotkey: str) -> dict:
-        """Health score, eviction place and time left, likely causes with on-chain evidence."""
-        return answer(service.diagnosis(store(), netuid, hotkey_ok(hotkey)))
+    def diagnosis(netuid: int, hotkey: str, block: int | None = None) -> dict:
+        """Health score, eviction place and time left, likely causes with on-chain evidence.
+
+        With ``block``, the diagnosis as of the last snapshot at or before that block;
+        if none is kept, a 404 says so rather than showing the latest data.
+        """
+        return answer(service.diagnosis(store(), netuid, hotkey_ok(hotkey), block))
 
     @app.get("/api/line/{netuid}")
     def line(netuid: int, top: int = 10) -> dict:

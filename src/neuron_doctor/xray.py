@@ -34,6 +34,29 @@ class ValidatorView:
     miners_weighted_before: int
     miners_weighted_now: int
     reason: str = ""
+    # Stake-weighted share of the miner's support now (weight x stake, normalised).
+    share_now: float = 0.0
+
+
+def concentration(shares: list[float]) -> dict:
+    """How much of a miner's support rests on few validators (HHI, effective count).
+
+    ``shares`` are each validator's part of the support, any scale; zeros are
+    ignored. Eight equal validators give HHI 0.125 and an effective count of 8.
+    """
+    xs = sorted((x for x in shares if x > 0), reverse=True)
+    total = sum(xs)
+    if total <= 0:
+        return {"validators": 0, "top1": None, "top3": None, "top5": None,
+                "hhi": None, "effective": None, "level": "none"}
+    xs = [x / total for x in xs]
+    hhi = sum(x * x for x in xs)
+    top1 = xs[0]
+    level = ("high" if top1 >= 0.5 or hhi >= 0.25 else
+             "moderate" if top1 >= 0.25 or hhi >= 0.15 else "low")
+    return {"validators": len(xs), "top1": round(top1, 4), "top3": round(sum(xs[:3]), 4),
+            "top5": round(sum(xs[:5]), 4), "hhi": round(hhi, 4),
+            "effective": round(1 / hhi, 2), "level": level}
 
 
 @dataclass
@@ -48,6 +71,9 @@ class XRay:
     # On commit-reveal subnets the weights on chain lag the validators' real
     # scores by the reveal period, so a change shows up late.
     commit_reveal: bool = False
+    # Concentration of the stake-weighted support, in the earlier window and now.
+    concentration_before: dict = field(default_factory=dict)
+    concentration_now: dict = field(default_factory=dict)
 
     @property
     def stopped(self) -> list[ValidatorView]:
@@ -118,6 +144,13 @@ def xray(
 
     support = {v: statistics.median(ws) * stake.get(v, 0.0) for v, ws in before.items()}
     total_support = sum(support.values())
+    # Support now uses each validator's stake now (the earlier stake if it is gone).
+    support_now = {}
+    for vhk, (_vuid, row_now) in now_w.items():
+        n = now_by_hk.get(vhk)
+        st = float(n.total_stake_rao) if n is not None else stake.get(vhk, 0.0)
+        support_now[vhk] = _miner_weight(row_now, now_uid) * st
+    total_now = sum(support_now.values())
 
     out: list[ValidatorView] = []
     for vhk in sorted(set(before) | set(now_w)):
@@ -162,6 +195,7 @@ def xray(
             permit_now=permit, sets_weights_now=sets,
             miners_weighted_before=rows_before, miners_weighted_now=len(row_now),
             reason=reason,
+            share_now=(support_now.get(vhk, 0.0) / total_now) if total_now > 0 else 0.0,
         ))
     order = {STOPPED: 0, REDUCED: 1, NEW: 2, IMPROVED: 3, NORMAL: 4}
     out.sort(key=lambda v: (order[v.status], -v.share_of_previous_weight))
@@ -169,4 +203,6 @@ def xray(
     return XRay(
         netuid, hotkey, now_block, (base[0], base[-1]), len(window), out,
         commit_reveal=bool(hyper.get("commit_reveal_weights_enabled")),
+        concentration_before=concentration(list(support.values())),
+        concentration_now=concentration(list(support_now.values())),
     )

@@ -199,6 +199,7 @@ def _neuron_rows(store: Store, snap, neurons, data_status: str) -> list[dict[str
             "registered_hours_ago": round((snap.block - nr.block_at_registration)
                                           * BLOCK_SECONDS / 3600, 1),
             "emission_alpha": nr.emission_rao / 1e9,
+            "incentive": nr.incentive,
             "emission_change_pct_24h": round(change, 1) if change is not None else None,
             "validators_weighting": nr.w_in_count,
             "validators_weighting_24h_ago": before.w_in_count if before is not None else None,
@@ -228,6 +229,72 @@ def subnet_neurons(store: Store, netuid: int) -> dict[str, Any]:
     return {"netuid": netuid, "name": snap.name, "data": data, "neurons": rows,
             "deregistered_last_day": gone,
             "history_from_block": day_ago.block if day_ago is not None else None}
+
+
+COMPARE_FIELDS = ("operational_score", "rank", "eta_hours", "emission_alpha", "incentive",
+                  "validators_weighting", "emission_change_pct_24h", "immunity_hours",
+                  "registered_hours_ago")
+
+
+def support_concentration(store: Store, snap, hotkey: str) -> dict[str, Any]:
+    """Concentration of the stake-weighted validator support on one neuron, now."""
+    from .xray import concentration
+
+    me = snap.by_hotkey(hotkey)
+    blocks = store.weight_blocks(snap.netuid, None, snap.block)
+    if me is None or not blocks:
+        return concentration([])
+    stake = {n.hotkey: float(n.total_stake_rao) for n in snap.neurons}
+    w = store.load_weights(snap.netuid, blocks[-1])
+    out = concentration([row.get(me.uid, 0.0) * stake.get(vhk, 0.0)
+                         for vhk, (_u, row) in w.items()])
+    return {**out, "weights_block": blocks[-1]}
+
+
+def _median_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    out: dict[str, Any] = {"count": len(rows)}
+    for f in COMPARE_FIELDS:
+        xs = [r[f] for r in rows if r.get(f) is not None]
+        out[f] = round(statistics.median(xs), 6) if xs else None
+    return out
+
+
+def compare(store: Store, netuid: int, a: str, b: str | None = None,
+            table: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Two neurons side by side from the same snapshot, plus reference groups.
+
+    The groups hold neurons of the same role on the same subnet: the median of
+    all of them, of the top tenth by emission, and of the ten just outside the
+    warning zone (the next in line after the last warned one).
+    """
+    table = table or subnet_neurons(store, netuid)
+    if "error" in table:
+        return table
+    rows = {r["hotkey"]: r for r in table["neurons"]}
+    if a not in rows:
+        return {"error": f"{a} is not registered on subnet {netuid} in the latest snapshot"}
+    if b is not None and b not in rows:
+        return {"error": f"{b} is not registered on subnet {netuid} in the latest snapshot"}
+    snap = store.latest(netuid)
+    role = rows[a]["role"]
+    peers = [r for r in table["neurons"] if r["role"] == role]
+    by_emission = sorted(peers, key=lambda r: -r["emission_alpha"])
+    top = by_emission[:max(1, len(peers) // 10)]
+    safe = sorted((r for r in peers if r["eviction_risk"] not in ("critical", "warn")
+                   and r["rank"] is not None), key=lambda r: r["rank"])[:10]
+
+    def side(hk: str) -> dict[str, Any]:
+        return {**rows[hk], "concentration": support_concentration(store, snap, hk)}
+
+    out = {"netuid": netuid, "block": snap.block, "data": table["data"], "role": role,
+           "a": side(a), "b": side(b) if b else None,
+           "different_roles": bool(b and rows[b]["role"] != role),
+           "groups": {"subnet_median": _median_row(peers), "top_10pct": _median_row(top),
+                      "just_outside_warning_zone": _median_row(safe)},
+           "fields": list(COMPARE_FIELDS)}
+    return out
 
 
 def portfolio(store: Store, coldkey: str) -> dict[str, Any]:
@@ -272,6 +339,10 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     """Health, eviction risk and likely causes for one hotkey, with evidence."""
     snap = store.latest(netuid, at_or_before=block)
     if snap is None:
+        if block is not None:
+            return {"error": f"no snapshot of subnet {netuid} at or before block {block} is "
+                             "kept; older snapshots are removed after the retention period",
+                    "missing_block": block}
         return {"error": f"no recorded data for subnet {netuid}"}
     history = store.sample(netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)
     # The same registration rate as the subnet page, the simulator and the portfolio.
@@ -301,7 +372,19 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
         "actions": recommended_actions(d, risk, targets),
         "own_change_pct": d.own_change_pct,
         "subnet_change_pct": d.subnet_change_pct,
+        "block": snap.block,
+        "historical": ({"requested_block": block, "block": snap.block,
+                        "collected_at": snap.collected_at}
+                       if block is not None and snap.block != store.latest_block(netuid)
+                       else None),
+        "engine_commit": engine_commit(),
     }
+
+
+def engine_commit() -> str | None:
+    import os
+    c = os.environ.get("NEURON_DOCTOR_COMMIT")
+    return c if c and c != "unknown" else None
 
 
 # Causes that explain why a neuron earns too little (and so sits in the line).
@@ -502,8 +585,21 @@ def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[
         return {"error": f"no recorded data for subnet {netuid}"}
     start = head.block - int(days * 86400 / BLOCK_SECONDS)
     snaps, places = store.timeline_snapshots(netuid, hotkey, start, head.block)
+    events = [asdict(e) for e in build_timeline(snaps, hotkey, places)]
+    # Stretches with no snapshot: nothing could be seen there, so say so in place.
+    times = [(b, t) for b, t in store.snapshot_times(netuid) if b >= start]
+    gaps = [b2 - b1 for (b1, _), (b2, _) in zip(times, times[1:], strict=False)]
+    if gaps:
+        usual = statistics.median(gaps)
+        for (b1, t1), (b2, t2) in zip(times, times[1:], strict=False):
+            if b2 - b1 > 2 * usual:
+                events.append({"kind": "no_data", "block": b1, "at": t1,
+                               "detail": {"until_block": b2,
+                                          "hours": round((t2 - t1) / 3600, 1),
+                                          "note": "no snapshot was collected in this stretch"}})
+        events.sort(key=lambda e: e["block"])
     return {"netuid": netuid, "hotkey": hotkey, "data": _freshness(head, store),
-            "events": [asdict(e) for e in build_timeline(snaps, hotkey, places)]}
+            "events": events}
 
 
 def incident_frames(snapshots, hotkey: str, notes: dict | None = None) -> dict[str, Any]:

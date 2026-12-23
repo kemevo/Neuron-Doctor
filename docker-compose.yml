@@ -5,7 +5,11 @@
 # with CLOUDFLARE_TUNNEL_TOKEN in .env, publishes it through Cloudflare Tunnel.
 services:
   collector:
-    build: .
+    build:
+      context: .
+      # Deploy with COMMIT=$(git rev-parse HEAD) so reports name the engine version.
+      args:
+        COMMIT: ${COMMIT:-unknown}
     image: neuron-doctor:local
     container_name: neuron-doctor-collector
     restart: unless-stopped
