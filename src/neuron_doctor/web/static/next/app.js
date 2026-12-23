@@ -1,0 +1,797 @@
+"use strict";
+// Neuron Doctor web front end. Plain JavaScript and inline SVG, no external code:
+// every number shown comes from the read-only API, which answers from recorded
+// chain data. Nothing here is hardcoded about a particular miner or result.
+
+const app = document.getElementById("app");
+const SS58 = /^[1-9A-HJ-NP-Za-km-z]{46,48}$/;
+const SVG = "http://www.w3.org/2000/svg";
+
+// ---------------------------------------------------------------- helpers
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  append(e, children);
+  return e;
+}
+function append(parent, children) {
+  for (const c of [children].flat(Infinity)) {
+    if (c === null || c === undefined || c === false || c === "") continue;
+    parent.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return parent;
+}
+function put(parent, ...children) { parent.replaceChildren(); return append(parent, children); }
+function svg(tag, attrs = {}, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+async function api(path) {
+  const r = await fetch("/api/" + path, { headers: { Accept: "application/json" } });
+  let body = null;
+  try { body = await r.json(); } catch (_) { /* not JSON */ }
+  if (!r.ok) throw new Error((body && body.detail) || ("request failed (" + r.status + ")"));
+  return body;
+}
+
+const has = (v) => v !== null && v !== undefined;
+const fmt = {
+  n: (v, d = 1) => (has(v) ? Number(v).toFixed(d) : "-"),
+  int: (v) => (has(v) ? Number(v).toLocaleString("en") : "-"),
+  pct: (v, d = 0) => (has(v) ? (v * 100).toFixed(d) + "%" : "-"),
+  sign: (v) => (has(v) ? (v > 0 ? "+" : "") + v.toFixed(0) + "%" : "-"),
+  short: (h) => (h ? h.slice(0, 6) + "…" + h.slice(-4) : "-"),
+  ago: (m) => (!has(m) ? "-" : m < 1 ? "just now" : m < 60 ? Math.round(m) + " min ago" : (m / 60).toFixed(1) + " h ago"),
+  time: (t) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC",
+  hm: (t) => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " "),
+  hours: (h) => {
+    if (!has(h)) return "-";
+    const m = Math.round(h * 60);
+    return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " m";
+  },
+  range: (a, b) => (has(a) && has(b) ? (a === b ? fmt.n(a) : fmt.n(a) + "–" + fmt.n(b)) + " h" : "-"),
+  code: (c) => (c || "").replace(/_/g, " ").toLowerCase(),
+};
+const sevOf = (worst) => (worst === "critical" ? "critical" : worst === "warn" ? "warn" : "ok");
+const scoreSev = (s) => (s >= 80 ? "ok" : s >= 50 ? "warn" : "critical");
+
+function busy(text) { put(app, el("p", { class: "muted skeleton" }, text)); }
+function fail(e) {
+  put(app, el("div", { class: "card" }, el("h3", {}, "Something went wrong"),
+    el("p", { class: "err" }, e.message || String(e)), el("a", { href: "#/" }, "Back to the start")));
+}
+function kpi(big, small, sev) { return el("div", { class: "kpi" + (sev ? " " + sev : "") }, el("b", {}, big), el("span", {}, small)); }
+function tag(text, sev) { return el("span", { class: "tag " + (sev || "") }, text); }
+function copyBlock(text) {
+  const b = el("button", { class: "ghost small", type: "button", "aria-label": "Copy" }, "Copy");
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch (_) { b.textContent = "Select and copy"; }
+    setTimeout(() => (b.textContent = "Copy"), 1600);
+  });
+  return el("div", { class: "code" }, el("pre", {}, text), b);
+}
+function icon(name) {
+  const paths = {
+    rca: "M4 12h4l2-5 4 10 2-5h4",
+    xray: "M12 4v16M4 12h16M7 7l10 10M17 7 7 17",
+    sim: "M4 19V5M4 19h16M8 15l3-4 3 2 5-6",
+    replay: "M5 5v14l13-7z",
+    gauge: "M4 16a8 8 0 1 1 16 0M12 16l4-5",
+  };
+  const s = svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  s.append(svg("path", { d: paths[name] }));
+  return s;
+}
+
+// Semicircle health gauge, coloured by score band.
+function gauge(score, label) {
+  const sev = scoreSev(score);
+  const s = svg("svg", { viewBox: "0 0 180 100", role: "img", "aria-label": label + " " + score + " of 100" });
+  const arc = (frac) => {
+    const a = Math.PI * (1 - frac), r = 78, cx = 90, cy = 92;
+    return "M12 92 A78 78 0 0 1 " + (cx + r * Math.cos(a)).toFixed(2) + " " + (cy - r * Math.sin(a)).toFixed(2);
+  };
+  s.append(svg("path", { d: arc(0.9999), fill: "none", stroke: "var(--line)", "stroke-width": 12, "stroke-linecap": "round" }));
+  if (score > 0) s.append(svg("path", { d: arc(Math.max(0.01, score / 100)), fill: "none",
+    stroke: "var(--" + (sev === "critical" ? "bad" : sev) + ")", "stroke-width": 12, "stroke-linecap": "round" }));
+  return el("div", { class: "gauge" }, s, el("div", { class: "val " + sev }, score), el("div", { class: "lbl" }, label));
+}
+
+// ---------------------------------------------------------------- theme
+(function theme() {
+  const root = document.documentElement, btn = document.getElementById("theme");
+  const saved = localStorage.getItem("nd-theme");
+  if (saved) root.dataset.theme = saved;
+  const current = () => root.dataset.theme ||
+    (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const label = () => { btn.textContent = current() === "dark" ? "Light" : "Dark"; };
+  btn.addEventListener("click", () => {
+    root.dataset.theme = current() === "dark" ? "light" : "dark";
+    localStorage.setItem("nd-theme", root.dataset.theme);
+    label();
+  });
+  label();
+})();
+
+// ---------------------------------------------------------------- home
+async function home() {
+  const input = el("input", { placeholder: "Public hotkey, e.g. 5F211o… (SS58 address)", "aria-label": "Public hotkey",
+    autocomplete: "off", spellcheck: "false", enterkeyhint: "go" });
+  const msg = el("p", { class: "err small", role: "alert" });
+  const go = (e) => {
+    if (e) e.preventDefault();
+    const v = input.value.trim();
+    if (!SS58.test(v)) { msg.textContent = "That does not look like a public SS58 hotkey address."; return; }
+    location.hash = "#/check/" + v;
+  };
+  const status = el("div", { class: "pill" }, el("span", { class: "dot" }), "Loading mainnet data…");
+  const examples = el("div", { class: "examples" }, el("span", { class: "muted small" }, "Finding example miners…"));
+  const kpis = el("div", { class: "grid g4 mt" });
+  const subnets = el("div", { class: "row" });
+  const teaser = el("div", {});
+
+  put(app,
+    el("section", { class: "hero" },
+      status,
+      el("h1", {}, "Will your miner survive the next registration?"),
+      el("p", { class: "lead" }, "Neuron Doctor reads public Bittensor chain data and tells you where a miner stands in the " +
+        "eviction line, how long it has left, why its earnings dropped, which validators stopped scoring it, and what " +
+        "would change its outlook. Every finding shows the on-chain evidence it rests on."),
+      el("form", { class: "search", onsubmit: go }, input, el("button", { type: "submit" }, "Run diagnosis →")),
+      msg,
+      examples),
+    kpis,
+    el("h2", {}, "Monitored subnets"),
+    subnets,
+    el("section", { class: "mt" }, teaser),
+    el("h2", {}, "Four questions it answers"),
+    el("div", { class: "grid g4" },
+      feature("rca", "Root cause analysis", "Why did my earnings drop?",
+        "Ranked causes with confidence and the block-level evidence for each, plus the next step to take."),
+      feature("xray", "Validator X-Ray", "Who stopped scoring me?",
+        "Every validator's weight on the miner now and a day ago: who stopped, who reduced, and why."),
+      feature("sim", "Survival simulator", "How much do I need to improve?",
+        "Place in line and time left if emission or the registration rate changed, and the emission needed to be safe."),
+      feature("replay", "Incident replay", "Could I have seen it coming?",
+        "A real eviction from mainnet, snapshot by snapshot, with the alerts the engine sent along the way.")));
+
+  const [subs, acc, rep, ex] = await Promise.all([api("subnets").catch(() => []), api("accuracy").catch(() => null),
+    api("replay").catch(() => null), api("examples").catch(() => null)]);
+
+  // freshness strip
+  if (subs.length) {
+    const age = Math.min(...subs.map((s) => s.age_minutes));
+    const live = age < 45;
+    put(status, el("span", { class: "dot " + (live ? "ok" : "warn") }),
+      live ? "Mainnet data online" : "Mainnet data delayed", el("span", { class: "sep" }, "·"),
+      subs.length + " subnets monitored", el("span", { class: "sep" }, "·"), "updated " + fmt.ago(age),
+      el("span", { class: "sep" }, "·"), "read-only");
+  } else put(status, el("span", { class: "dot warn" }), "No recorded data yet");
+
+  // examples
+  const exChip = (pick, label, sev) => pick ? el("a", { class: "chip", href: "#/check/" + pick.hotkey + "/" + pick.netuid,
+    title: "Live miner on subnet " + pick.netuid + ", uid " + pick.uid },
+    el("span", { class: "dot " + sev }), label, el("span", { class: "num" }, "SN" + pick.netuid +
+      (pick.rank ? " · place " + pick.rank + "/" + pick.candidates : " · score " + pick.score))) : null;
+  const chips = ex ? [exChip(ex.healthy, "Healthy", "ok"), exChip(ex.at_risk, "At risk", "warn"),
+    exChip(ex.critical, "Critical", "critical")] : [];
+  put(examples, el("span", { class: "muted small" }, "No hotkey? Try a live miner:"), chips.filter(Boolean),
+    !ex || !ex.critical ? el("a", { class: "chip", href: "#/replay" }, el("span", { class: "dot critical" }), "Critical",
+      el("span", { class: "num" }, "recorded SN" + (rep ? rep.netuid : "102"))) : null,
+    el("span", { class: "faint small" }, "Live examples are picked from the latest snapshot and change as the chain moves."));
+
+  // KPIs
+  if (acc && acc.totals) {
+    append(kpis,
+      kpi(fmt.pct(acc.totals.recall), "of " + fmt.int(acc.totals.scored) + " eligible evictions warned in advance", "ok"),
+      kpi(fmt.int(acc.totals.observed), "real deregistrations replayed"));
+  }
+  if (subs.length) {
+    append(kpis, kpi(subs.length, "subnets monitored"),
+      kpi(fmt.ago(Math.min(...subs.map((s) => s.age_minutes))).replace(" ago", ""), "since the latest snapshot"));
+    put(subnets, subs.map((s) => el("a", { class: "chip", href: "#/subnet/" + s.netuid },
+      el("span", { class: "num" }, "SN" + s.netuid), s.name || "subnet " + s.netuid)));
+  }
+
+  // replay teaser
+  if (rep && rep.summary && rep.summary.warning_lead_hours) {
+    const [lo, hi] = rep.summary.warning_lead_hours;
+    put(teaser, el("div", { class: "card teaser" },
+      el("div", {},
+        el("div", { class: "eyebrow" }, "See it happen before it is too late"),
+        el("div", { class: "big mt" }, fmt.hours(lo) + " – " + fmt.hours(hi)),
+        el("p", { class: "muted" }, "of warning before a real miner on subnet " + rep.netuid + " was deregistered. Its first " +
+          "problem (" + fmt.code(rep.summary.first_problem) + ") was flagged " + fmt.n(rep.summary.first_problem_lead_hours) +
+          " h before the end."),
+        el("div", { class: "row" }, el("a", { class: "btn", href: "#/replay" }, "▶ Replay the real incident"),
+          el("a", { class: "btn ghost", href: "#/accuracy" }, "How accurate is it?"))),
+      el("div", {}, miniRank(rep))));
+  }
+}
+
+function feature(ic, title, q, text) {
+  return el("div", { class: "card feature" }, el("div", { class: "ic" }, icon(ic)), el("b", {}, title),
+    el("i", {}, q), el("span", { class: "muted small" }, text));
+}
+
+// ---------------------------------------------------------------- subnet
+async function subnetPage(netuid) {
+  busy("Loading subnet " + netuid + "…");
+  let line, subs;
+  try { [line, subs] = await Promise.all([api("line/" + netuid + "?top=15"), api("subnets")]); } catch (e) { fail(e); return; }
+  const meta = subs.find((s) => String(s.netuid) === String(netuid)) || {};
+  put(app,
+    el("div", { class: "eyebrow" }, "Subnet " + netuid),
+    el("h1", { class: "page" }, meta.name || "Subnet " + netuid),
+    el("p", { class: "muted small" }, "Block " + line.data.block + " · " + fmt.ago(line.data.age_minutes)),
+    el("div", { class: "grid g4" },
+      kpi(fmt.int(meta.neurons), "neurons registered"),
+      kpi(line.full ? "full" : "not full", "a new registration " + (line.full ? "evicts someone" : "takes a free slot"), line.full ? "warn" : "ok"),
+      kpi(fmt.n(line.registrations_per_day), "registrations per day, last 3 days"),
+      kpi(fmt.int(line.candidates), "neurons that can be evicted now")),
+    el("h2", {}, "Next in line to be evicted"),
+    el("p", { class: "muted small" }, "The lowest-emission neuron outside immunity goes first. Time left assumes registrations keep their recent pace."),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Place"), el("th", {}, "UID"), el("th", {}, "Hotkey"),
+        el("th", { class: "num" }, "Emission α/epoch"), el("th", { class: "num" }, "Registered"), el("th", { class: "num" }, "Time left"), el("th", {}, ""))),
+      el("tbody", {}, line.line.map((n) => el("tr", {},
+        el("td", {}, tag("#" + n.place, n.place <= 1 ? "critical" : n.place <= 3 ? "warn" : "")),
+        el("td", { class: "num" }, n.uid), el("td", { class: "mono small" }, fmt.short(n.hotkey)),
+        el("td", { class: "num" }, n.emission_alpha.toFixed(4)), el("td", { class: "num" }, fmt.n(n.registered_days_ago) + " d ago"),
+        el("td", { class: "num" }, has(n.eta_hours) ? "≈ " + fmt.hours(n.eta_hours) : "-"),
+        el("td", {}, el("a", { href: "#/check/" + n.hotkey + "/" + netuid }, "Diagnose →"))))))),
+    line.immunity_ending.length ? [el("h2", {}, "Immunity ending soon"),
+      el("div", { class: "scroll" }, el("table", {},
+        el("thead", {}, el("tr", {}, el("th", {}, "UID"), el("th", {}, "Hotkey"), el("th", { class: "num" }, "Immunity left"), el("th", {}, ""))),
+        el("tbody", {}, line.immunity_ending.map((n) => el("tr", {}, el("td", { class: "num" }, n.uid),
+          el("td", { class: "mono small" }, fmt.short(n.hotkey)), el("td", { class: "num" }, fmt.hours(n.hours_left)),
+          el("td", {}, el("a", { href: "#/check/" + n.hotkey + "/" + netuid }, "Diagnose →")))))))] : null);
+}
+
+// ---------------------------------------------------------------- check
+async function check(hotkey, netuidWanted, tabWanted) {
+  if (!SS58.test(hotkey)) { fail(new Error("That does not look like a public SS58 hotkey address.")); return; }
+  busy("Looking for this hotkey on the recorded subnets…");
+  let found;
+  try { found = await api("find/" + hotkey); } catch (e) { fail(e); return; }
+  if (!found.length) {
+    put(app, el("h1", { class: "page" }, "Not registered on a monitored subnet"),
+      el("p", { class: "lead" }, "This hotkey is not registered right now on any subnet Neuron Doctor records. If it was " +
+        "evicted recently, the subnet pages show who is next in line, and the replay shows what an eviction looks like."),
+      el("div", { class: "row" }, el("a", { class: "btn ghost", href: "#/" }, "Back"), el("a", { class: "btn ghost", href: "#/replay" }, "Watch a real eviction")));
+    return;
+  }
+  const pick = found.find((f) => String(f.netuid) === String(netuidWanted)) || found[0];
+  const body = el("div", {});
+  const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Views" });
+  const views = { diagnosis: ["Diagnosis", diagView], xray: ["Validator X-Ray", xrayView],
+    simulator: ["Survival simulator", simView], timeline: ["Timeline", timelineView] };
+  const show = (key) => {
+    for (const b of tabs.children) b.setAttribute("aria-selected", String(b.dataset.key === key));
+    history.replaceState(null, "", "#/check/" + hotkey + "/" + pick.netuid + "/" + key);
+    put(body, el("p", { class: "muted skeleton" }, "Loading…"));
+    views[key][1](pick.netuid, hotkey).then((v) => put(body, v)).catch((e) => put(body, el("p", { class: "err" }, e.message)));
+  };
+  for (const [key, [label]] of Object.entries(views)) {
+    tabs.append(el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
+  }
+  put(app,
+    el("div", { class: "eyebrow" }, pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
+    el("h1", { class: "page" }, "Subnet " + pick.netuid + " · UID " + pick.uid),
+    el("div", { class: "row" }, el("span", { class: "hk" }, hotkey),
+      el("a", { class: "chip", href: "#/subnet/" + pick.netuid }, "Subnet overview →")),
+    found.length > 1 ? el("p", { class: "small mt" }, "Also registered on: ", found.filter((f) => f !== pick).map((f) =>
+      el("a", { class: "chip", href: "#/check/" + hotkey + "/" + f.netuid }, "SN" + f.netuid))) : null,
+    tabs, body);
+  show(views[tabWanted] ? tabWanted : "diagnosis");
+}
+
+async function diagView(netuid, hotkey) {
+  const d = await api("diagnosis/" + netuid + "/" + hotkey);
+  const m = d.metrics || {};
+  const sev = sevOf(d.worst);
+  const risk = d.findings.find((f) => f.code === "EVICTION_RISK");
+  const rankSev = !m.eviction_rank ? "ok" : m.eviction_rank <= 1 ? "critical" : m.eviction_rank <= 3 ? "warn" : "";
+  const etaSev = !has(m.eviction_eta_hours) ? "" : m.eviction_eta_hours <= 1 ? "critical" : m.eviction_eta_hours <= 2 ? "warn" : "";
+  const wrap = el("div", { class: "stack" },
+    el("div", { class: "diag" },
+      el("div", { class: "card" }, gauge(d.score, "health score")),
+      el("div", { class: "grid g3" },
+        kpi(m.eviction_rank ? m.eviction_rank + " / " + m.eviction_candidates : "immune", "place in the eviction line (1 goes next)", rankSev),
+        kpi(has(m.eviction_eta_hours) ? "≈ " + fmt.hours(m.eviction_eta_hours) : "-", "estimated time left", etaSev),
+        kpi(m.immunity_blocks_left ? fmt.hours(m.immunity_blocks_left * 12 / 3600) : "ended", "immunity left"),
+        kpi(fmt.sign(d.own_change_pct), "its emission, last day", d.own_change_pct < -20 ? "warn" : ""),
+        kpi(fmt.sign(d.subnet_change_pct), "subnet median emission, last day"),
+        kpi(has(m.validators_weighting) ? m.validators_weighting : "-", "validators setting weight on it",
+          m.validators_weighting === 0 ? "critical" : ""))),
+    el("div", { class: "verdict " + sev }, el("b", {}, d.headline || (risk ? risk.title : "No problems found")),
+      el("div", { class: "small muted" }, "Data from block " + d.data.block + ", " + fmt.ago(d.data.age_minutes) +
+        ". Time left is an estimate from the last three days' registration rate; registrations come in bursts, so read it as a rough guide.")));
+  wrap.append(el("h2", {}, "Likely causes"));
+  if (!d.causes.length) wrap.append(el("p", { class: "muted" }, "No cause stands out in the recorded data."));
+  for (const c of d.causes) {
+    wrap.append(el("div", { class: "cause " + c.confidence },
+      el("div", { class: "row spread" }, el("span", { class: "t" }, c.title),
+        tag(c.confidence + " confidence", c.confidence === "high" ? "critical" : c.confidence === "medium" ? "warn" : "info")),
+      el("p", { class: "muted mt0" }, c.explanation),
+      el("div", { class: "ev" }, c.evidence.map((e) => el("span", {}, e.what + ": ", el("b", {}, String(e.value)),
+        has(e.reference) ? " (before " + e.reference + ")" : "", " @ " + e.block))),
+      el("div", { class: "fix" }, el("b", {}, "Next step: "), c.fix)));
+  }
+  const det = el("details", {}, el("summary", {}, "All findings (" + d.findings.length + ")"));
+  for (const f of d.findings) {
+    det.append(el("div", { class: "finding" },
+      el("div", { class: "row" }, tag(f.severity, f.severity), el("b", {}, f.title)),
+      el("div", { class: "ev" }, Object.entries(f.evidence).map(([k, v]) => el("span", {}, k + " ", el("b", {}, String(v))))),
+      f.suggestion ? el("div", { class: "small muted" }, f.suggestion) : null));
+  }
+  if (!d.findings.length) det.append(el("p", { class: "ok" }, "No problems found."));
+  wrap.append(el("h2", {}, "Evidence"), det, baselineBox(netuid, hotkey, d));
+  return wrap;
+}
+
+// Personal baseline: kept in this browser only, compared with the next check.
+function baselineBox(netuid, hotkey, d) {
+  const key = "nd-baseline:" + netuid + ":" + hotkey;
+  const box = el("details", { open: true });
+  const now = { at: Date.now(), score: d.score, rank: d.metrics.eviction_rank,
+    emission: d.metrics.emission_rao, incentive: d.metrics.incentive, block: d.data.block };
+  const cell = (v) => el("td", { class: "num" }, has(v) ? +Number(v).toFixed(4) : "-");
+  const render = () => {
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
+    put(box, el("summary", {}, "Personal baseline"));
+    if (!saved) {
+      box.append(el("p", { class: "small muted" }, "Save this check before you change the miner, then come back to see what moved. It stays in this browser only."));
+    } else {
+      box.append(el("p", { class: "small muted" }, "Saved " + new Date(saved.at).toLocaleString() + " at block " + saved.block + "."),
+        el("div", { class: "scroll" }, el("table", {},
+          el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Then"), el("th", { class: "num" }, "Now"))),
+          el("tbody", {}, [["Health score", saved.score, now.score], ["Place in line", saved.rank, now.rank],
+            ["Emission (α per epoch)", has(saved.emission) ? saved.emission / 1e9 : null, has(now.emission) ? now.emission / 1e9 : null],
+            ["Incentive", saved.incentive, now.incentive]].map(([n, a, b]) => el("tr", {}, el("td", {}, n), cell(a), cell(b)))))),
+        el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet median above."));
+    }
+    box.append(el("div", { class: "row", style: null },
+      el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.setItem(key, JSON.stringify(now)); render(); } },
+        saved ? "Replace baseline" : "Save baseline"),
+      saved ? el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.removeItem(key); render(); } }, "Forget it") : null),
+      el("p", {}));
+  };
+  render();
+  return box;
+}
+
+async function xrayView(netuid, hotkey) {
+  const x = await api("xray/" + netuid + "/" + hotkey);
+  const wrap = el("div", { class: "stack" }, el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
+    x.validators.some((v) => v.status === "reduced") ? "warn" : "ok") }, el("b", {}, x.headline)));
+  if (x.baseline_blocks) {
+    wrap.append(el("p", { class: "small muted" }, "Earlier = blocks " + x.baseline_blocks[0] + "–" + x.baseline_blocks[1] +
+      ", now = block " + x.block + ". Weight is the share of each validator's weights that goes to this miner."));
+  }
+  if (x.validators.length) {
+    const max = Math.max(1e-9, ...x.validators.map((v) => Math.max(v.weight_before, v.weight_now)));
+    const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
+    wrap.append(el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
+        el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Share of support"), el("th", {}, "Why"))),
+      el("tbody", {}, x.validators.map((v) => el("tr", {},
+        el("td", {}, "UID " + v.uid, el("div", { class: "mono faint small" }, fmt.short(v.hotkey))),
+        el("td", {}, el("div", { class: "bars", title: "grey = earlier, blue = now" },
+          el("div", { class: "bar then" }, el("i", { style: null, "data-w": v.weight_before / max })),
+          el("div", { class: "bar" }, el("i", { "data-w": v.weight_now / max })))),
+        el("td", { class: "num" }, v.weight_before.toFixed(4)), el("td", { class: "num" }, v.weight_now.toFixed(4)),
+        el("td", {}, tag(v.status, sevs[v.status])),
+        el("td", { class: "num" }, fmt.pct(v.share_of_previous_weight)),
+        el("td", { class: "small muted" }, v.reason || "")))))));
+  } else wrap.append(el("p", { class: "muted" }, "No validator weights recorded for this miner in the window."));
+  if (x.commit_reveal) wrap.append(el("p", { class: "notice" }, "This subnet uses commit-reveal, so weights on chain lag the validators' current scores."));
+  wrap.append(el("p", { class: "small faint" }, "Validator weights are recorded since 23 December 2026, so the X-Ray covers the time since then."));
+  sizeBars(wrap);
+  return wrap;
+}
+// Width set from JS (CSSOM), because the CSP does not allow inline style attributes.
+function sizeBars(root) { for (const i of root.querySelectorAll("[data-w]")) i.style.width = Math.max(0, Math.min(1, +i.dataset.w)) * 100 + "%"; }
+
+async function simView(netuid, hotkey) {
+  const input = el("input", { type: "number", value: "15", min: "-99", max: "1000", step: "1", class: "num-input", id: "simchg" });
+  const out = el("div", {});
+  const run = async () => {
+    put(out, el("p", { class: "muted skeleton" }, "Simulating…"));
+    try {
+      const s = await api("survival/" + netuid + "/" + hotkey + "?change=" + encodeURIComponent(input.value || 0));
+      put(out, simTable(s));
+    } catch (e) { put(out, el("p", { class: "err" }, e.message)); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  const wrap = el("div", { class: "stack" },
+    el("p", { class: "muted" }, "Where would this miner stand if its emission changed, or if registrations sped up? Every row is computed on the latest snapshot."),
+    el("div", { class: "row" }, el("label", { for: "simchg" }, "Try an emission change of"), input, el("span", {}, "%"),
+      el("button", { type: "button", onclick: run }, "Simulate")), out);
+  run();
+  return wrap;
+}
+
+function simTable(s) {
+  const label = (x) => x.rate_change_pct ? "Registrations +" + x.rate_change_pct + "%" :
+    x.emission_change_pct ? "Emission " + (x.emission_change_pct > 0 ? "+" : "") + x.emission_change_pct + "%" : "As it is now";
+  const risk = (x) => !x.rank ? "" : has(x.eta_hours) && x.eta_hours <= 1 ? "critical" : x.rank <= 3 || (has(x.eta_hours) && x.eta_hours <= 2) ? "warn" : "ok";
+  const riskText = { critical: "evicted within the hour", warn: "inside the warning zone", ok: "outside the warning zone", "": "" };
+  const target = (t) => t.emission_rao === null ? ["not possible", "fewer candidates than that"] :
+    t.already ? ["already there", ""] :
+    t.change_pct === null ? ["needs " + (t.emission_rao <= 1 ? "any emission above zero" : (t.emission_rao / 1e9).toFixed(4) + " α per epoch"), "it earns nothing now"] :
+    ["+" + t.change_pct.toFixed(1) + "% emission", (t.emission_rao / 1e9).toFixed(4) + " α per epoch"];
+  return el("div", { class: "stack" },
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Scenario"), el("th", { class: "num" }, "Place in line"), el("th", { class: "num" }, "Time left"), el("th", {}, "Outlook"))),
+      el("tbody", {}, s.scenarios.map((x) => el("tr", {}, el("td", {}, label(x)),
+        el("td", { class: "num" }, x.rank ? x.rank + " / " + x.candidates : "-"),
+        el("td", { class: "num" }, has(x.eta_hours) ? "≈ " + fmt.hours(x.eta_hours) : "-"),
+        el("td", {}, risk(x) ? tag(riskText[risk(x)], risk(x)) : "")))))),
+    el("h3", { class: "mt" }, "What it takes to leave the front of the line"),
+    el("div", { class: "grid g3" }, s.targets.map((t) => {
+      const [a, b] = target(t);
+      return el("div", { class: "kpi" + (t.already ? " ok" : "") }, el("span", {}, "outside the first " + t.places),
+        el("b", { class: "small" }, a), b ? el("span", {}, b) : null);
+    })),
+    el("p", { class: "small faint" }, s.assumptions.join(" ") + " A simulation is a conditional estimate, not a promise."));
+}
+
+async function timelineView(netuid, hotkey) {
+  const t = await api("timeline/" + netuid + "/" + hotkey);
+  if (!t.events.length) return el("p", { class: "muted" }, "Nothing has changed for this hotkey in the last week of recording.");
+  const sevOfKind = (k) => /dereg|evict|lost|stopped|zero|drop/.test(k) ? "critical" : /immun|rank|warn|fell|down/.test(k) ? "warn" : /regist|gain|rose|up/.test(k) ? "ok" : "";
+  const detail = (o) => Object.entries(o || {}).map(([k, v]) => el("span", {}, k.replace(/_/g, " ") + " ", el("b", {}, typeof v === "object" ? JSON.stringify(v) : String(v))));
+  return el("div", { class: "tl" }, [...t.events].reverse().map((e) => el("div", { class: "tl-item " + sevOfKind(e.kind) },
+    el("div", { class: "row" }, el("b", {}, fmt.code(e.kind)), el("span", { class: "mono faint small" }, fmt.time(e.at) + " · block " + e.block)),
+    el("div", { class: "ev" }, detail(e.detail)))));
+}
+
+// ---------------------------------------------------------------- replay
+function replayMarks(r) {
+  const frames = r.frames;
+  const idx = (pred) => frames.findIndex(pred);
+  const firstAt = (pred) => { const a = r.alerts.find(pred); return a ? { a, i: idx((f) => f.block >= a.block) } : null; };
+  return {
+    problem: firstAt((a) => a.kind === "open" && a.code !== "NOT_REGISTERED" && a.code !== "EVICTION_RISK"),
+    warning: firstAt((a) => a.code === "EVICTION_RISK" && (a.kind === "open" || a.kind === "escalate")),
+    critical: firstAt((a) => a.code === "EVICTION_RISK" && a.severity === "critical"),
+    gone: (() => { const i = idx((f) => !f.registered); return i >= 0 ? { i, f: frames[i] } : null; })(),
+  };
+}
+
+// Small static version of the rank chart for the home page.
+function miniRank(r) {
+  return rankChart(r, r.frames.length - 1, { mini: true });
+}
+
+function rankChart(r, at, opts = {}) {
+  const frames = r.frames, marks = replayMarks(r);
+  const W = 900, H = opts.mini ? 200 : 300, L = opts.mini ? 10 : 46, R = 12, T = 14, B = opts.mini ? 14 : 34;
+  const ranks = frames.map((f) => f.rank || null);
+  const maxR = Math.max(10, Math.min(80, Math.max(...ranks.filter(Boolean))));
+  const x = (i) => L + (i / Math.max(1, frames.length - 1)) * (W - L - R);
+  // Place 1 (next to go) at the top; log scale so the last places are readable.
+  const ly = (v) => Math.log(Math.min(v, maxR));
+  const y = (v) => T + (ly(v) / ly(maxR)) * (H - T - B);
+  const s = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img",
+    "aria-label": "Place in the eviction line over time. The top of the chart is place 1, next to be evicted." });
+  // risk zones
+  s.append(svg("rect", { x: L, width: W - L - R, y: T, height: y(1.5) - T, fill: "var(--bad)", "fill-opacity": .12 }));
+  s.append(svg("rect", { x: L, width: W - L - R, y: y(1.5), height: y(3.5) - y(1.5), fill: "var(--warn)", "fill-opacity": .1 }));
+  if (!opts.mini) {
+    s.append(svg("text", { x: W - R - 4, y: T + 12, "text-anchor": "end" }, "critical zone (place 1)"));
+    s.append(svg("text", { x: W - R - 4, y: y(1.5) + 14, "text-anchor": "end" }, "warning zone (places 2–3)"));
+    for (const v of [1, 3, 10, 30, maxR].filter((v, k, a) => v <= maxR && a.indexOf(v) === k)) {
+      s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }));
+      s.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, v === maxR && maxR >= 80 ? maxR + "+" : String(v)));
+    }
+    s.append(svg("text", { x: 4, y: T + 2, class: "tick", "dominant-baseline": "hanging" }, ""));
+    const step = Math.max(1, Math.floor(frames.length / 6));
+    for (let i = 0; i < frames.length; i += step) {
+      s.append(svg("text", { x: x(i), y: H - 12, "text-anchor": "middle", class: "tick" }, fmt.hm(frames[i].at)));
+    }
+  }
+  // the line, coloured by zone
+  let d = "";
+  ranks.forEach((v, i) => { if (v) d += (d && ranks[i - 1] ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
+  s.append(svg("path", { d, fill: "none", stroke: "var(--accent-2)", "stroke-width": opts.mini ? 2.5 : 2.2, "stroke-linejoin": "round" }));
+  // milestones
+  const mark = (m, color, label, row) => {
+    if (!m || m.i < 0) return;
+    s.append(svg("line", { x1: x(m.i), x2: x(m.i), y1: T, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }));
+    if (!opts.mini) s.append(svg("text", { x: x(m.i) + 4, y: H - B - 6 - row * 14, fill: color }, label));
+  };
+  mark(marks.problem, "var(--accent-2)", "first problem", 3);
+  mark(marks.warning, "var(--warn)", "eviction warning", 2);
+  mark(marks.critical, "var(--bad)", "critical", 1);
+  mark(marks.gone, "var(--fg)", "deregistered", 0);
+  if (!opts.mini) {
+    s.append(svg("line", { x1: x(at), x2: x(at), y1: T, y2: H - B, stroke: "var(--accent)", "stroke-width": 2 }));
+    const f = frames[at];
+    if (f.rank) s.append(svg("circle", { cx: x(at), cy: y(f.rank), r: 5, fill: "var(--accent)", stroke: "var(--bg)", "stroke-width": 2 }));
+  }
+  s.dataset.left = L; s.dataset.right = R; s.dataset.width = W;
+  return s;
+}
+
+async function replay() {
+  busy("Loading the recorded incident…");
+  let r;
+  try { r = await api("replay"); } catch (e) { fail(e); return; }
+  const frames = r.frames, marks = replayMarks(r), sum = r.summary || {};
+  const slider = el("input", { type: "range", min: 0, max: frames.length - 1, value: 0, "aria-label": "Snapshot" });
+  const playBtn = el("button", { type: "button" }, "▶ Play");
+  const speeds = [1, 2, 5, 10];
+  let speed = 2;
+  const seg = el("div", { class: "seg", role: "group", "aria-label": "Playback speed" });
+  for (const sp of speeds) {
+    seg.append(el("button", { type: "button", "aria-pressed": String(sp === speed), onclick: (e) => {
+      speed = sp; for (const b of seg.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+      if (timer) { stop(); start(); }
+    } }, sp + "×"));
+  }
+  const chartWrap = el("div", { class: "chart-wrap card" });
+  const tip = el("div", { class: "tip", hidden: true });
+  const panel = el("div", { class: "stack" });
+  let timer = null;
+  const goneAt = marks.gone ? marks.gone.f.at : null;
+  const lastIn = marks.gone ? frames[marks.gone.i - 1] : null;
+
+  const draw = () => {
+    const i = +slider.value, f = frames[i];
+    const sent = r.alerts.filter((a) => a.block <= f.block);
+    put(chartWrap, rankChart(r, i), tip,
+      el("div", { class: "legend" },
+        el("span", {}, el("i", { class: "sw", "data-c": "accent-2" }), "place in line (log scale, top = next to go)"),
+        el("span", {}, el("i", { class: "sw", "data-c": "warn" }), "eviction warning"),
+        el("span", {}, el("i", { class: "sw", "data-c": "bad" }), "critical"),
+        el("span", {}, "hover the chart for any snapshot, click to jump")));
+    colorSwatches(chartWrap);
+    hookChart(chartWrap.querySelector("svg"), tip, frames, (k) => { slider.value = k; draw(); });
+    // honest ETA check: what the tool estimated vs when it actually went
+    const actual = goneAt && f.registered && lastIn ? [Math.max(0, (lastIn.at - f.at) / 3600), (goneAt - f.at) / 3600] : null;
+    put(panel,
+      el("p", { class: "mono faint small" }, fmt.time(f.at) + " · block " + f.block + " · snapshot " + (i + 1) + " of " + frames.length),
+      el("div", { class: "diag" },
+        el("div", { class: "card" }, f.registered ? gauge(f.score, "health score") :
+          el("div", { class: "gauge" }, el("div", { class: "val critical" }, "gone"), el("div", { class: "lbl" }, "deregistered"))),
+        el("div", { class: "grid g3" },
+          kpi(f.rank ? f.rank + " / " + f.candidates : f.registered ? "immune" : "-", "place in line",
+            f.rank === 1 ? "critical" : f.rank && f.rank <= 3 ? "warn" : ""),
+          kpi(has(f.eta_hours) ? "≈ " + fmt.hours(f.eta_hours) : "-", "estimated time left"),
+          kpi(actual ? fmt.hours(actual[0]) + "–" + fmt.hours(actual[1]) : "-", "time it actually had left"),
+          kpi(has(f.validators_weighting) ? f.validators_weighting : "-", "validators weighting it", f.validators_weighting === 0 ? "critical" : ""),
+          kpi(has(f.emission_alpha) ? f.emission_alpha.toFixed(4) : "-", "emission, α per epoch"),
+          kpi(sent.length, "alerts sent so far"))),
+      f.registered ? null : resultCard(r, marks, () => { slider.value = 0; draw(); }),
+      el("h3", { class: "mt" }, "Alert log"),
+      sent.length ? el("ul", { class: "log card" }, sent.map((a) => el("li", {},
+        el("span", { class: "when" }, fmt.time(a.at)), tag(a.kind === "escalate" ? "escalated" : a.kind, a.severity),
+        el("span", {}, a.title)))) : el("p", { class: "muted small" }, "No alert yet at this point."));
+  };
+  const step = () => {
+    if (+slider.value >= frames.length - 1) { stop(); return; }
+    slider.value = +slider.value + 1; draw();
+  };
+  const start = () => { timer = setInterval(step, 400 / speed); playBtn.textContent = "❚❚ Pause"; };
+  const stop = () => { clearInterval(timer); timer = null; playBtn.textContent = "▶ Play"; };
+  slider.addEventListener("input", draw);
+  playBtn.addEventListener("click", () => {
+    if (timer) { stop(); return; }
+    if (+slider.value >= frames.length - 1) slider.value = 0;
+    start();
+  });
+  const jump = (m, label) => m && m.i >= 0 ? el("button", { class: "ghost small", type: "button",
+    onclick: () => { stop(); slider.value = m.i; draw(); } }, label) : null;
+  put(app,
+    el("div", { class: "eyebrow" }, "Recorded on mainnet · subnet " + r.netuid),
+    el("h1", { class: "page" }, "Watch a real eviction"),
+    el("p", { class: "lead" }, (r.notes.story || "A recorded incident") + ". Every frame is a snapshot the collector recorded from the chain; " +
+      "the alerts are what the alert engine sends when the same snapshots are fed through it."),
+    el("p", { class: "mono faint small" }, "hotkey " + r.hotkey),
+    el("div", { class: "player" }, playBtn, seg, slider),
+    el("div", { class: "row" }, el("span", { class: "muted small" }, "Jump to:"), jump(marks.problem, "First problem"),
+      jump(marks.warning, "First warning"), jump(marks.critical, "Critical warning"), jump(marks.gone, "Deregistration")),
+    el("div", { class: "mt" }, chartWrap), el("div", { class: "mt" }, panel),
+    el("p", { class: "small faint mt" }, "Rebuild this dataset yourself from public chain data with the demo-dataset workflow on GitHub, " +
+      "or run it locally with neuron-doctor demo."));
+  draw();
+}
+
+function resultCard(r, marks, again) {
+  const s = r.summary || {};
+  const lead = s.warning_lead_hours;
+  const reached = [
+    marks.problem ? "Problem found: " + fmt.code(marks.problem.a.code) + ", " + fmt.n(s.first_problem_lead_hours) + " h before the end" : null,
+    marks.warning ? "Eviction risk identified at " + fmt.time(marks.warning.a.at) : null,
+    marks.critical ? "Critical warning sent at " + fmt.time(marks.critical.a.at) : null,
+    marks.gone ? "Deregistration confirmed at " + fmt.time(marks.gone.f.at) : null,
+  ].filter(Boolean);
+  const est = marks.warning ? r.frames[marks.warning.i] : null;
+  return el("div", { class: "result" },
+    el("div", { class: "row" }, tag("miner deregistered", "critical")),
+    lead ? el("div", { class: "big mt" }, fmt.hours(lead[0]) + " – " + fmt.hours(lead[1])) : null,
+    lead ? el("p", { class: "muted" }, "of advance warning. The range is there because snapshots are 20 minutes apart: the miner was last seen " +
+      fmt.hours(lead[0]) + " after the warning and was gone " + fmt.hours(lead[1]) + " after it.") : null,
+    el("ul", { class: "checks" }, reached.map((t) => el("li", {}, t))),
+    est && has(est.eta_hours) && lead ? el("p", { class: "small muted" }, "Honest note: at the first warning the estimated time left was ≈ " +
+      fmt.hours(est.eta_hours) + "; the miner actually lasted " + fmt.hours(lead[0]) + "–" + fmt.hours(lead[1]) + ". The warning was right, the clock was early, " +
+      "because registrations arrive in bursts.") : null,
+    el("div", { class: "row" }, el("button", { type: "button", class: "ghost", onclick: again }, "↺ Replay again"),
+      el("a", { class: "btn", href: "#/" }, "Try a live miner")));
+}
+
+function colorSwatches(root) { for (const i of root.querySelectorAll("[data-c]")) i.style.background = "var(--" + i.dataset.c + ")"; }
+
+function hookChart(s, tip, frames, onPick) {
+  if (!s) return;
+  const L = +s.dataset.left, R = +s.dataset.right, W = +s.dataset.width;
+  const indexAt = (ev) => {
+    const box = s.getBoundingClientRect();
+    const px = ((ev.clientX - box.left) / box.width) * W;
+    return Math.round(Math.max(0, Math.min(1, (px - L) / (W - L - R))) * (frames.length - 1));
+  };
+  s.addEventListener("mousemove", (ev) => {
+    const k = indexAt(ev), f = frames[k], box = s.getBoundingClientRect(), wrapBox = s.parentElement.getBoundingClientRect();
+    put(tip, el("div", { class: "faint" }, fmt.time(f.at)),
+      el("div", {}, "place ", el("b", {}, f.rank ? f.rank + "/" + f.candidates : f.registered ? "immune" : "gone")),
+      el("div", {}, "health ", el("b", {}, f.registered ? f.score : "-"), " · ETA ", el("b", {}, has(f.eta_hours) ? fmt.hours(f.eta_hours) : "-")));
+    tip.hidden = false;
+    const left = ev.clientX - wrapBox.left + 14;
+    tip.style.left = Math.min(left, wrapBox.width - 170) + "px";
+    tip.style.top = (ev.clientY - wrapBox.top + 14) + "px";
+    void box;
+  });
+  s.addEventListener("mouseleave", () => { tip.hidden = true; });
+  s.addEventListener("click", (ev) => onPick(indexAt(ev)));
+}
+
+// ---------------------------------------------------------------- accuracy
+function barChart(rows, { max = 1, fmtv = (v) => fmt.pct(v), color = "accent", label = "" } = {}) {
+  const W = 520, rowH = 30, L = 64, R = 70, H = rows.length * rowH + 8;
+  const s = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": label });
+  rows.forEach(([name, v], k) => {
+    const y0 = 4 + k * rowH, w = has(v) ? Math.max(2, (v / max) * (W - L - R)) : 0;
+    s.append(svg("text", { x: L - 10, y: y0 + 18, "text-anchor": "end", class: "tick" }, name));
+    s.append(svg("rect", { x: L, y: y0 + 6, width: W - L - R, height: 16, rx: 4, fill: "var(--line)" }));
+    s.append(svg("rect", { x: L, y: y0 + 6, width: w, height: 16, rx: 4, fill: "var(--" + color + ")" }));
+    s.append(svg("text", { x: L + w + 8, y: y0 + 18, class: "tick" }, has(v) ? fmtv(v) : "-"));
+  });
+  return s;
+}
+
+async function accuracy() {
+  busy("Loading the accuracy report…");
+  let a;
+  try { a = await api("accuracy"); } catch (e) { fail(e); return; }
+  const subs = a.subnets || [];
+  const judged = subs.reduce((t, s) => t + (s.eviction_warnings_judged || 0), 0);
+  const unneeded = subs.reduce((t, s) => t + (s.unnecessary_warnings || 0), 0);
+  const precision = judged ? (judged - unneeded) / judged : null;
+  const excluded = {};
+  for (const s of subs) for (const [k, v] of Object.entries(s.deregistrations_excluded || {})) excluded[k] = (excluded[k] || 0) + v;
+  const reasons = { seen_in_fewer_than_two_snapshots: "seen in only one snapshot, so there is no time to warn",
+    still_immune_after_the_next_snapshot: "still immune at the next snapshot" };
+  const blocks = subs.flatMap((s) => s.blocks || []);
+  const span = blocks.length ? (Math.max(...blocks) - Math.min(...blocks)) * 12 / 86400 : null;
+  const snaps = subs.reduce((t, s) => t + (s.snapshots || 0), 0);
+  put(app,
+    el("div", { class: "eyebrow" }, "Measured on real mainnet evictions"),
+    el("h1", { class: "page" }, "How accurate is it?"),
+    el("p", { class: "lead" }, "Replay feeds recorded mainnet snapshots through the same checks and alert engine that run live, then " +
+      "checks every deregistration that actually happened. No result is hand-picked: every subnet recorded is in the table."),
+    el("div", { class: "grid g4" },
+      kpi(fmt.pct(a.totals.recall), "recall: " + fmt.int(a.totals.warned) + " of " + fmt.int(a.totals.scored) + " evictions warned in advance", "ok"),
+      kpi(fmt.pct(precision), "precision: eviction warnings followed by a real eviction"),
+      kpi(fmt.int(a.totals.observed), "deregistrations observed"),
+      kpi(fmt.n(a.totals.unnecessary_per_hotkey_week_max, 2), "worst subnet: unneeded warnings per hotkey per week")),
+    el("p", { class: "small muted mt" }, "Coverage: " + subs.length + " subnets, " + fmt.int(snaps) + " snapshots, " + (a.window || "") +
+      (span ? " (about " + span.toFixed(1) + " days)" : "") + ". Generated " + (a.generated_at || "") + "."),
+    el("div", { class: "grid g2 mt" },
+      el("div", { class: "card" }, el("h3", {}, "Recall by subnet"), el("p", { class: "small muted" }, "Share of evictions that got a warning first."),
+        barChart(subs.map((s) => ["SN" + s.netuid, s.recall]), { color: "ok", label: "Recall by subnet" })),
+      el("div", { class: "card" }, el("h3", {}, "Unneeded warnings by subnet"), el("p", { class: "small muted" }, "Per watched hotkey per week; lower is better."),
+        barChart(subs.map((s) => ["SN" + s.netuid, s.unnecessary_per_hotkey_week]), { max: Math.max(1, ...subs.map((s) => s.unnecessary_per_hotkey_week || 0)),
+          fmtv: (v) => v.toFixed(2), color: "warn", label: "Unneeded warnings per hotkey-week" }))),
+    el("h2", {}, "Every subnet"),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Subnet", "Observed", "Scored", "Recall", "Precision", "Median lead", "Unneeded / hotkey-week"].map((h, k) =>
+        el("th", { class: k ? "num" : "" }, h)))),
+      el("tbody", {}, subs.map((s) => el("tr", {}, el("td", {}, el("a", { href: "#/subnet/" + s.netuid }, "SN" + s.netuid)),
+        el("td", { class: "num" }, fmt.int(s.deregistrations_observed)), el("td", { class: "num" }, fmt.int(s.deregistrations_evaluated)),
+        el("td", { class: "num" }, fmt.pct(s.recall, 1)), el("td", { class: "num" }, fmt.pct(s.warning_precision, 1)),
+        el("td", { class: "num" }, fmt.range(s.median_lead_hours, s.median_lead_hours_upper)),
+        el("td", { class: "num" }, fmt.n(s.unnecessary_per_hotkey_week, 2))))))),
+    Object.keys(excluded).length ? [el("h2", {}, "Left out of the score"),
+      el("ul", {}, Object.entries(excluded).map(([k, v]) => el("li", {}, el("b", { class: "num" }, v), " " + (reasons[k] || fmt.code(k)))))] : null,
+    el("h2", {}, "Method and limits"),
+    el("ul", { class: "muted" }, (a.method || []).map((m) => el("li", {}, m))),
+    el("h2", {}, "Reproduce it"),
+    copyBlock("pip install -e \".[all]\"\nneuron-doctor replay --out accuracy.json   # needs recorded data, see Integrations"),
+    el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/accuracy", download: "neuron-doctor-accuracy.json" }, "Download JSON"),
+      el("a", { class: "btn ghost small", href: "/api/accuracy.csv" }, "Download CSV"),
+      el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/accuracy.md", rel: "noopener" }, "Full method on GitHub")));
+}
+
+// ---------------------------------------------------------------- integrations
+function integrations() {
+  const REPO = "https://github.com/kemevo/Neuron-Doctor";
+  const DATA = REPO + "/releases/download/demo-data/sn102-eviction.sqlite.gz";
+  put(app,
+    el("div", { class: "eyebrow" }, "Developer tools"),
+    el("h1", { class: "page" }, "Use it your way"),
+    el("p", { class: "lead" }, "The web page, the command line, Telegram, Grafana and AI agents all use the same diagnosis engine and the same recorded data."),
+    el("h2", {}, "1 · Try it locally in two minutes"),
+    el("p", { class: "muted" }, "A fresh install has no recorded data yet. The demo dataset is the real subnet 102 eviction shown on this site: 150 snapshots, rebuilt from public chain data by a GitHub workflow."),
+    copyBlock("git clone " + REPO + " && cd Neuron-Doctor\npip install -e \".[all]\"\ncurl -LO " + DATA +
+      "\nneuron-doctor demo --dataset sn102-eviction.sqlite.gz       # replay the incident in the terminal\n\n" +
+      "gunzip -k sn102-eviction.sqlite.gz\nneuron-doctor check 102 5F211ox8pCqPHY8dQnPDneB3jUaiP1L2jEHN9LgHm86XXbvE \\\n  --db sn102-eviction.sqlite --block 9783600\n" +
+      "neuron-doctor web --db sn102-eviction.sqlite                   # this site, on http://127.0.0.1:8080"),
+    el("h2", {}, "2 · Record your own subnets"),
+    el("p", { class: "muted" }, "The collector reads public chain state on a schedule and stores it in SQLite. Pick subnets and the hotkeys to watch in config.yaml."),
+    copyBlock("cp config.example.yaml config.yaml          # subnets, hotkeys, Telegram (optional)\nneuron-doctor collect --once                # one snapshot per subnet\nneuron-doctor check 13 <hotkey>             # diagnose from recorded data\nneuron-doctor xray 13 <hotkey>\nneuron-doctor survival 13 <hotkey> --change 25"),
+    el("h2", {}, "3 · Always-on: collector, Telegram alerts, Grafana"),
+    copyBlock("cp deploy/config.docker.yaml config.yaml\ndocker compose up -d collector\ndocker compose --profile dashboard up -d   # Prometheus + Grafana on 127.0.0.1:3000\ndocker compose --profile web up -d         # this web app on 127.0.0.1:8081"),
+    el("h2", {}, "4 · AI agents (MCP server and agent skill)"),
+    el("p", { class: "muted" }, "Seven read-only tools: check_neuron, find_hotkey, get_eviction_line, simulate_survival, validator_xray, get_incident_timeline, list_subnets. They read the same SQLite database, so point the server at recorded data (your own or the demo dataset)."),
+    copyBlock("pip install -e \".[mcp]\"\nclaude mcp add neuron-doctor -- neuron-doctor mcp --db /path/to/neuron-doctor.sqlite"),
+    el("div", { class: "row" },
+      el("a", { class: "btn ghost small", href: "https://raw.githubusercontent.com/kemevo/Neuron-Doctor/main/skills/neuron-doctor/SKILL.md", rel: "noopener" }, "Download the agent skill (SKILL.md)"),
+      el("a", { class: "btn ghost small", href: REPO + "/blob/main/docs/mcp.md", rel: "noopener" }, "MCP guide")),
+    el("h2", {}, "5 · JSON API"),
+    el("p", {}, "Every page here is built on the read-only API. ", el("a", { href: "#/api" }, "Browse the API reference →")));
+}
+
+async function apiRef() {
+  busy("Loading the API reference…");
+  let spec;
+  try {
+    const r = await fetch("/api/openapi.json");
+    spec = await r.json();
+  } catch (e) { fail(e); return; }
+  const rows = [];
+  for (const [path, ops] of Object.entries(spec.paths || {})) {
+    for (const [method, op] of Object.entries(ops)) {
+      const params = (op.parameters || []).map((p) => p.name + (p.in === "query" ? "=" : "") + (p.required ? "" : " (optional)"));
+      const example = path.replace("{netuid}", "102").replace("{hotkey}", "5F211ox8pCqPHY8dQnPDneB3jUaiP1L2jEHN9LgHm86XXbvE");
+      rows.push(el("div", { class: "endpoint" }, el("span", { class: "m" }, method.toUpperCase()),
+        el("div", {}, el("div", { class: "p" }, path), el("div", { class: "small muted" }, op.description || op.summary || ""),
+          params.length ? el("div", { class: "ev" }, params.map((p) => el("span", {}, p))) : null,
+          path.includes("{") ? null : el("a", { class: "small", href: example, rel: "noopener" }, "Open " + example))));
+    }
+  }
+  put(app,
+    el("div", { class: "eyebrow" }, "Read-only JSON API"),
+    el("h1", { class: "page" }, "API reference"),
+    el("p", { class: "lead" }, "No key needed. Answers come from recorded chain data and carry the block and time they are about. Up to 60 requests a minute per address."),
+    el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/openapi.json", rel: "noopener" }, "OpenAPI JSON")),
+    el("div", { class: "card mt" }, rows),
+    el("h2", {}, "Example"),
+    copyBlock("curl -s https://neurondoctor.mmcpro22.xyz/api/examples | jq .critical\ncurl -s https://neurondoctor.mmcpro22.xyz/api/diagnosis/<netuid>/<hotkey> | jq '.headline, .causes[0]'"));
+}
+
+// ---------------------------------------------------------------- router
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === parts[0]);
+  window.scrollTo(0, 0);
+  if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3]);
+  if (parts[0] === "subnet" && parts[1]) return subnetPage(parts[1]);
+  if (parts[0] === "replay") return replay();
+  if (parts[0] === "accuracy") return accuracy();
+  if (parts[0] === "integrations") return integrations();
+  if (parts[0] === "api") return apiRef();
+  return home();
+}
+window.addEventListener("hashchange", route);
+route();

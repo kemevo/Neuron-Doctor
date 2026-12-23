@@ -41,7 +41,7 @@ neuron-doctor = "neuron_doctor.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"neuron_doctor.web" = ["static/*"]
+"neuron_doctor.web" = ["static/*", "static/next/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

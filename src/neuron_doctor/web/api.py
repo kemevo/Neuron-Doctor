@@ -48,10 +48,10 @@ def create_app(
     per_minute: int = 60,
 ):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
     from fastapi.staticfiles import StaticFiles
 
-    app = FastAPI(title="Neuron Doctor", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Neuron Doctor", docs_url=None, redoc_url=None,
                   openapi_url="/api/openapi.json")
     limiter = RateLimiter(per_minute)
     local = threading.local()
@@ -70,7 +70,7 @@ def create_app(
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.url.path.startswith("/api/") and request.url.path not in (
-            "/api/docs", "/api/openapi.json"
+            "/api/docs", "/api/openapi.json", "/api/health"
         ):
             ip = request.headers.get("cf-connecting-ip") or (
                 request.client.host if request.client else "?")
@@ -103,6 +103,22 @@ def create_app(
     @app.get("/api/subnets")
     def subnets() -> list[dict]:
         return service.subnets(store())
+
+    cache: dict[str, tuple[float, Any]] = {}
+
+    @app.get("/api/examples")
+    def examples() -> dict:
+        """One real healthy, at-risk and critical miner to try, from the latest snapshots."""
+        hit = cache.get("examples")
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        out = service.examples(store())
+        cache["examples"] = (time.time(), out)
+        return out
+
+    @app.get("/api/docs", include_in_schema=False)
+    def docs():
+        return RedirectResponse("/#/api")
 
     @app.get("/api/find/{hotkey}")
     def find(hotkey: str) -> list[dict]:
@@ -140,6 +156,30 @@ def create_app(
     def accuracy() -> Any:
         return static_json(accuracy_path, "accuracy report")
 
+    @app.get("/api/accuracy.csv", response_class=PlainTextResponse)
+    def accuracy_csv():
+        """The accuracy report, one row per subnet, as CSV."""
+        a = static_json(accuracy_path, "accuracy report")
+        cols = ["netuid", "snapshots", "first_block", "last_block", "deregistrations_observed",
+                "deregistrations_evaluated", "warned_before_deregistration", "recall",
+                "warning_precision", "median_lead_hours", "median_lead_hours_upper",
+                "unnecessary_per_hotkey_week", "excluded"]
+        rows = [",".join(cols)]
+        for s in a.get("subnets", []):
+            blocks = s.get("blocks") or [None, None]
+            excluded = ";".join(f"{k}={v}" for k, v in
+                                (s.get("deregistrations_excluded") or {}).items())
+            vals = [s.get("netuid"), s.get("snapshots"), blocks[0], blocks[1],
+                    s.get("deregistrations_observed"), s.get("deregistrations_evaluated"),
+                    s.get("warned_before_deregistration"), s.get("recall"),
+                    s.get("warning_precision"), s.get("median_lead_hours"),
+                    s.get("median_lead_hours_upper"), s.get("unnecessary_per_hotkey_week"),
+                    excluded]
+            rows.append(",".join("" if v is None else str(v) for v in vals))
+        return PlainTextResponse("\n".join(rows) + "\n", media_type="text/csv",
+                                 headers={"Content-Disposition":
+                                          'attachment; filename="neuron-doctor-accuracy.csv"'})
+
     @app.get("/api/replay")
     def replay() -> Any:
         return static_json(replay_path, "incident replay")
@@ -147,8 +187,13 @@ def create_app(
     if STATIC.exists():
         app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-        @app.get("/")
+        @app.get("/", include_in_schema=False)
         def index():
             return FileResponse(STATIC / "index.html")
+
+        if (STATIC / "next" / "index.html").exists():
+            @app.get("/next", include_in_schema=False)
+            def preview():
+                return FileResponse(STATIC / "next" / "index.html")
 
     return app
