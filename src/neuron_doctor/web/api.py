@@ -226,9 +226,4 @@ def create_app(
         def index():
             return HTMLResponse(versioned(STATIC / "index.html"))
 
-        if (STATIC / "next" / "index.html").exists():
-            @app.get("/next", include_in_schema=False)
-            def preview():
-                return HTMLResponse(versioned(STATIC / "next" / "index.html"))
-
     return app

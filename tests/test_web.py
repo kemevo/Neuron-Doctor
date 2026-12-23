@@ -88,9 +88,9 @@ def test_examples_docs_redirect_and_csv(client, tmp_path):
         assert crit["worst"] == "critical" and crit["rank"] <= 3
     if ex["healthy"]:
         assert ex["healthy"]["worst"] == "ok"
-    page = c.get("/next")
-    assert page.status_code == 200 and "/static/next/app.js?v=" in page.text
-    assert "/static/next/style.css?v=" in page.text and "/static/og.png" in page.text
+    page = c.get("/")
+    assert page.status_code == 200 and "/static/app.js?v=" in page.text
+    assert "/static/style.css?v=" in page.text and "/static/og.png" in page.text
     assert c.get("/static/og.png").status_code == 200
     r = c.get("/api/docs", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/#/api"
