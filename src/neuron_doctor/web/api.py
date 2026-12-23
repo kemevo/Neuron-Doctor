@@ -60,6 +60,9 @@ def versioned(page: Path) -> str:
     return re.sub(r'((?:src|href)=")/static/([\w./-]+\.(?:js|css|svg))"', stamp, html)
 
 
+API_VERSION = "1"
+
+
 def create_app(
     db_path: str,
     *,
@@ -92,6 +95,16 @@ def create_app(
         if not SS58.match(hotkey):
             raise HTTPException(422, "not an SS58 hotkey address")
         return hotkey
+
+    @app.middleware("http")
+    async def versioned_paths(request: Request, call_next):
+        # /api/v1/... is the same API as /api/...; the version is in every answer's header.
+        if request.url.path.startswith("/api/v1/"):
+            request.scope["path"] = "/api/" + request.url.path[len("/api/v1/"):]
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["X-API-Version"] = API_VERSION
+        return response
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -130,7 +143,8 @@ def create_app(
         subs = service.subnets(store())
         data = service.overall_status(subs)
         count = {k: sum(1 for s in subs if s["status"] == k) for k in ("fresh", "delayed", "stale")}
-        return {"api": "ok", "data": data, "ok": data in ("operational", "delayed"),
+        return {"api": "ok", "api_version": API_VERSION, "data": data,
+                "ok": data in ("operational", "delayed"),
                 "subnets": len(subs), **{f"subnets_{k}": v for k, v in count.items()},
                 "newest_minutes": min((s["age_minutes"] for s in subs), default=None),
                 "oldest_minutes": max((s["age_minutes"] for s in subs), default=None),

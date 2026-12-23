@@ -383,6 +383,9 @@ async function check(hotkey, netuidWanted, tabWanted) {
   show(views[tabWanted] ? tabWanted : "diagnosis");
 }
 
+const etypeHelp = { "on-chain": "Read from the chain as stored at that block", calculated: "Worked out exactly from on-chain values",
+  estimated: "A projection from recent history; it can turn out differently" };
+
 async function diagView(netuid, hotkey) {
   const d = await api("diagnosis/" + netuid + "/" + hotkey);
   const m = d.metrics || {};
@@ -433,7 +436,8 @@ async function diagView(netuid, hotkey) {
         tag(c.confidence + " confidence", c.confidence === "high" ? "critical" : c.confidence === "medium" ? "warn" : "info")),
       el("p", { class: "muted mt0" }, c.explanation),
       el("div", { class: "ev" }, c.evidence.map((e) => el("span", {}, e.what + ": ", el("b", {}, String(e.value)),
-        has(e.reference) ? " (" + (e.reference_kind || "compared with") + ": " + e.reference + ")" : "", " · block " + e.block))),
+        has(e.reference) ? " (" + (e.reference_kind || "compared with") + ": " + e.reference + ")" : "", " · block " + e.block,
+        e.evidence_type ? el("i", { class: "etype " + e.evidence_type, title: etypeHelp[e.evidence_type] || "" }, " " + e.evidence_type) : null))),
       el("div", { class: "fix" }, el("b", {}, "Next step: "), c.fix)));
   }
   const det = el("details", {}, el("summary", {}, "All findings (" + d.findings.length + ")"));
@@ -1027,8 +1031,20 @@ async function apiRef() {
     el("p", { class: "lead" }, "No key needed. Answers come from recorded chain data and carry the block and time they are about. Up to 60 requests a minute per address."),
     el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/openapi.json", rel: "noopener" }, "OpenAPI JSON")),
     el("div", { class: "card mt" }, rows),
-    el("h2", {}, "Example"),
-    copyBlock("curl -s https://neurondoctor.mmcpro22.xyz/api/examples | jq .critical\ncurl -s https://neurondoctor.mmcpro22.xyz/api/diagnosis/<netuid>/<hotkey> | jq '.headline, .causes[0]'"));
+    el("h2", {}, "Examples"),
+    el("p", { class: "muted small" }, "Every path also answers under /api/v1/. Answers about a subnet carry a data block with the block, its age, " +
+      "the collector's interval and status (fresh, delayed or stale); treat a place in line from stale data as a snapshot from then."),
+    el("h3", {}, "curl"),
+    copyBlock("curl -s https://neurondoctor.mmcpro22.xyz/api/v1/health | jq .data\n" +
+      "curl -s https://neurondoctor.mmcpro22.xyz/api/v1/diagnosis/<netuid>/<hotkey> | jq '.eviction_risk, .actions[0]'\n" +
+      "curl -s https://neurondoctor.mmcpro22.xyz/api/v1/portfolio/<coldkey> | jq .summary"),
+    el("h3", {}, "Python"),
+    copyBlock("import requests\n\nBASE = \"https://neurondoctor.mmcpro22.xyz/api/v1\"\nd = requests.get(f\"{BASE}/diagnosis/13/<hotkey>\", timeout=30).json()\n" +
+      "if d[\"data\"][\"stale\"]:\n    print(\"data is old:\", d[\"data\"][\"age_minutes\"], \"min\")\n" +
+      "print(d[\"operational_score\"], d[\"eviction_risk\"][\"level\"], d[\"eviction_risk\"][\"eta_hours\"])"),
+    el("h3", {}, "JavaScript"),
+    copyBlock("const base = \"https://neurondoctor.mmcpro22.xyz/api/v1\";\nconst p = await (await fetch(`${base}/portfolio/<coldkey>`)).json();\n" +
+      "for (const n of p.neurons.filter((n) => n.eviction_risk === \"critical\")) console.log(n.netuid, n.uid, n.eta_hours);"));
 }
 
 // ---------------------------------------------------------------- router

@@ -208,3 +208,14 @@ def test_subnet_neurons_and_rule_changes(client, tmp_path):
     assert [x.key for x in found] == ["immunity_period"] and found[0].neurons_affected is not None
     b.hyperparams = {k: v for k, v in (b.hyperparams or {}).items() if k != "tempo"}
     assert "tempo" not in [x.key for x in params.diff(a, b)]
+
+
+def test_versioned_paths_and_evidence_types(client):
+    c, sim, snap = client
+    r = c.get("/api/v1/health")
+    assert r.status_code == 200 and r.headers["X-API-Version"] == "1"
+    assert r.json()["data"] == c.get("/api/health").json()["data"]
+    hk = eviction_order(snap)[0].hotkey
+    d = c.get(f"/api/v1/diagnosis/{sim.netuid}/{hk}").json()
+    types = {e["evidence_type"] for cause in d["causes"] for e in cause["evidence"]}
+    assert types and types <= {"on-chain", "calculated", "estimated"}

@@ -41,10 +41,30 @@ class Evidence:
     value: Any
     reference: Any = None
     reference_kind: str | None = None
+    # How the value is known, apart from how sure the cause is (its confidence):
+    # on-chain (read as stored at that block), calculated (worked out exactly from
+    # on-chain values), estimated (a projection from recent history).
+    evidence_type: str | None = None
 
     def __post_init__(self):
         if self.reference is not None and self.reference_kind is None:
             self.reference_kind = "before"
+        if self.evidence_type is None:
+            self.evidence_type = evidence_type(self.what)
+
+
+ESTIMATED = ("estimated", "hours to eviction")
+CALCULATED = ("rank", "median", "share", "change %", "blocks since", "blocks of immunity",
+              "validators weighting", "validators setting weight")
+
+
+def evidence_type(what: str) -> str:
+    w = what.lower()
+    if any(k in w for k in ESTIMATED):
+        return "estimated"
+    if any(k in w for k in CALCULATED):
+        return "calculated"
+    return "on-chain"
 
 
 @dataclass
