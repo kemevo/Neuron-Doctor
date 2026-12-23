@@ -33,6 +33,11 @@ Telegram before a deregistration, not after.
 | Prometheus `/metrics` and a Grafana dashboard | ✅ |
 | Validator X-Ray: which validators stopped weighting a miner | ✅ |
 | Survival simulator: place in line under other emissions | ✅ |
+| Validator concentration (HHI, effective validators) and a what-if of validators stopping, beside the subnet's usual level | ✅ |
+| Registration heatmap by weekday and hour, unobserved hours marked | ✅ |
+| Compare two neurons, or one with same-role groups, from one snapshot | ✅ |
+| Diagnosis pinned to a block, with copyable link, Markdown and JSON | ✅ |
+| Prospective test: frozen rules log warnings as they happen ([docs/accuracy.md](docs/accuracy.md)) | ✅ running since 23 Dec 2026 |
 | Read-only MCP server and agent skill | ✅ ([docs/mcp.md](docs/mcp.md)) |
 
 ## Measured on real chain data
