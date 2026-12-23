@@ -1,5 +1,10 @@
 # Neuron Doctor
 
+**[Live demo: neurondoctor.mmcpro22.xyz](https://neurondoctor.mmcpro22.xyz/)** ·
+[Watch a real eviction](https://neurondoctor.mmcpro22.xyz/#/replay) ·
+[Accuracy](https://neurondoctor.mmcpro22.xyz/#/accuracy) ·
+[API](https://neurondoctor.mmcpro22.xyz/#/api) · MIT licence
+
 **Why is my Bittensor miner not earning, and am I about to be deregistered?**
 
 Neuron Doctor reads public chain state for any subnet and answers that question
