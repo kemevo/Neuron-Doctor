@@ -106,3 +106,121 @@ def test_web_serves_the_prospective_score(tmp_path):
     assert p["engine_commit"] == "abc123" and p["log_intact"] is True
     bare = TestClient(create_app(str(db), per_minute=1000))
     assert bare.get("/api/prospective").status_code == 404
+
+
+# --- several subnets, crashes ------------------------------------------------
+
+STRIP = ("seq", "logged_at", "prev", "hash")
+
+
+def _subnets(netuids, db, before=80):
+    sims = [SimulatedSubnet(netuid=n, seed=n, registrations_every=300, immunity_period=1000,
+                            decay_blocks=1200) for n in netuids]
+    for i, sim in enumerate(sims):
+        sim.make_dark(10 + i, sim.start_block + 4000)
+    with Store(db) as store:
+        for _ in range(before):
+            for sim in sims:
+                store.save(sim.snapshot())
+                sim.advance(100)
+    return sims
+
+
+def _feed(sims, db, steps):
+    with Store(db) as store:
+        for _ in range(steps):
+            for sim in sims:
+                sim.advance(100)
+                store.save(sim.snapshot())
+
+
+def _plain(out):
+    return [{k: v for k, v in r.items() if k not in STRIP} for r in read_log(out / "log.jsonl")[0]]
+
+
+def test_every_subnet_logs_its_own_standing_warnings(tmp_path):
+    db, out = tmp_path / "db.sqlite", tmp_path / "pro"
+    _subnets([13, 32, 61], db)
+    Recorder(str(db), str(out), [13, 32, 61], "abc123").start()
+    standing = [r for r in read_log(out / "log.jsonl")[0] if r["kind"] == "open_at_start"]
+    per = {n: sum(r["netuid"] == n for r in standing) for n in (13, 32, 61)}
+    assert all(per.values()), per  # 7ecc63e logged only the first subnet's
+    # The same as each subnet recorded on its own.
+    for n in (13, 32, 61):
+        alone = tmp_path / f"alone-{n}"
+        Recorder(str(db), str(alone), [n], "abc123").start()
+        assert len(read_log(alone / "log.jsonl")[0]) == per[n]
+    Recorder(str(db), str(out), [13, 32, 61], "abc123").start()  # restart: nothing again
+    assert len([r for r in read_log(out / "log.jsonl")[0]
+                if r["kind"] == "open_at_start"]) == len(standing)
+
+
+def test_a_first_subnet_with_nothing_open_does_not_hide_the_others(tmp_path):
+    db, out = tmp_path / "db.sqlite", tmp_path / "pro"
+    _subnets([32, 61], db)
+    # Subnet 7 is listed first and has no data, so it logs nothing at the start.
+    Recorder(str(db), str(out), [7, 32, 61], "abc123").start()
+    nets = {r["netuid"] for r in read_log(out / "log.jsonl")[0] if r["kind"] == "open_at_start"}
+    assert nets == {32, 61}
+
+
+@pytest.mark.parametrize("cut", [1, 2, "torn"])
+def test_a_crash_inside_a_snapshot_leaves_no_duplicate(tmp_path, monkeypatch, cut):
+    """Killed while writing one snapshot's records, then restarted: same log as no crash."""
+    from neuron_doctor import prospective as pro
+
+    db, clean, out = tmp_path / "db.sqlite", tmp_path / "clean", tmp_path / "pro"
+    sims = _subnets([13, 32], db, before=40)
+    a = Recorder(str(db), str(clean), [13, 32], "abc123")
+    b = Recorder(str(db), str(out), [13, 32], "abc123")
+    a.start()
+    b.start()
+    real = pro.Log.write_many
+    crashed = {"done": False}
+
+    def dying(self, recs):
+        # Die in the first snapshot that has more than the completion record.
+        if crashed["done"] or self.path.parent != out or len(recs) < 3:
+            return real(self, recs)
+        crashed["done"] = True
+        if cut == "torn":  # half a line on disk, as a power cut can leave
+            real(self, recs[:1])
+            with self.path.open("a") as f:
+                f.write('{"seq": 9')
+        else:
+            real(self, recs[:cut])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pro.Log, "write_many", dying)
+    for _ in range(60):
+        _feed(sims, db, 1)
+        a.poll()
+        try:
+            b.poll()
+        except KeyboardInterrupt:
+            b = Recorder(str(db), str(out), [13, 32], "abc123")
+            b.start()
+            b.poll()
+    assert crashed["done"], "the test never reached a snapshot with records to cut"
+    recs, intact = read_log(out / "log.jsonl")
+    assert intact
+    assert _plain(out) == _plain(clean)
+    assert score(str(out))["totals"] == score(str(clean))["totals"]
+
+
+def test_score_measures_how_late_warnings_were_written(tmp_path):
+    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        store.save(sim.snapshot())
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    for _ in range(150):
+        sim.advance(100)
+        with Store(db) as store:
+            store.save(sim.snapshot())
+    rec.poll()  # all at once, long after the snapshots' own times
+    s = score(str(out))
+    d = s["writing_delay_minutes"]
+    assert d and d["count"] > 0 and d["median"] > 0
+    # Written late, so measured from the writing the lead is shorter than by blocks.
+    assert s["totals"]["median_lead_hours_from_written"] < s["totals"]["median_lead_hours"]

@@ -113,8 +113,30 @@ prospective test measures them on blocks they have never seen:
   per-registration rules as the replay; a warning whose 48 hours have not
   passed is **pending**, and gaps in the collector's snapshots are listed.
 
+- The records of one snapshot are written in one go, completion record last,
+  and a record already in the log (same kind, subnet, block and registration)
+  is never written again. A crash in the middle of a snapshot, even one that
+  leaves half a line, is followed on restart by exactly the records a run
+  without the crash writes; a test kills the recorder at several points and
+  compares the two logs.
+- The score also gives the lead counted from the time each warning was
+  written, next to the lead by blocks, and how long after its snapshot each
+  warning was written. A snapshot processed late makes the first shorter, so
+  it cannot make warnings look earlier than they were.
+
 The web accuracy page shows the two results apart, and the prospective numbers
 are never recomputed from the database.
+
+### Test periods
+
+Each period is kept as written; a new commit starts a new period in a new
+folder, and the earlier folders stay on the server.
+
+| Period | Commit | Started (UTC) | Why it ended |
+|---|---|---|---|
+| 1 | f3f44f1 | 2026-12-23 22:20 | Warnings already open at the start were not logged, so the first evictions scored as missed. |
+| 2 | 7ecc63e | 2026-12-23 22:53 | Only the first subnet's open-at-start warnings were logged (a shared counter); a crash mid-snapshot could duplicate records. Ended with 4 records written, all at the start, before any new snapshot. |
+| 3 | see the accuracy page | after period 2 | Running. |
 
 ## Known limits
 

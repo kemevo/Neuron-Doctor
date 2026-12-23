@@ -52,38 +52,36 @@ def _now() -> str:
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class Log:
-    """Append-only JSON lines, each with the hash of the line before it."""
-
-    def __init__(self, path: Path):
-        self.path = path
-        self.last_hash = GENESIS
-        self.seq = 0
-        if path.exists():
-            for line in path.read_text().splitlines():
-                if line.strip():
-                    rec = json.loads(line)
-                    self.last_hash, self.seq = rec["hash"], rec["seq"]
-
-    def write(self, rec: dict[str, Any]) -> None:
-        self.seq += 1
-        rec = {"seq": self.seq, "logged_at": _now(), **rec, "prev": self.last_hash}
-        body = json.dumps(rec, sort_keys=True, separators=(",", ":"))
-        rec["hash"] = hashlib.sha256(body.encode()).hexdigest()
-        with self.path.open("a") as f:
-            f.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        self.last_hash = rec["hash"]
+def record_key(rec: dict[str, Any]) -> tuple:
+    """What makes a record unique, so one that was already written is never written twice."""
+    t = rec.get("type")
+    if t == "warning":
+        return (t, rec.get("kind"), rec.get("netuid"), rec.get("block"), rec.get("hotkey"))
+    if t == "eviction":
+        return (t, rec.get("netuid"), rec.get("gone_by_block"), rec.get("hotkey"),
+                rec.get("registered_at_block"))
+    if t == "snapshot":
+        return (t, rec.get("netuid"), rec.get("block"))
+    return (t, rec.get("netuid"), rec.get("block"), rec.get("seq"))
 
 
-def read_log(path: Path) -> tuple[list[dict[str, Any]], bool]:
-    """The records and whether the hash chain is intact."""
-    recs, prev, ok = [], GENESIS, True
+def _parse(path: Path) -> tuple[list[dict[str, Any]], bool, int]:
+    """Records, whether the hash chain is intact, and how many lines could not be read.
+
+    A line that is not valid JSON is what a crash in the middle of a write leaves
+    behind; it holds no record and is skipped, and the chain is checked across it.
+    """
+    recs, prev, ok, damaged = [], GENESIS, True, 0
+    if not path.exists():
+        return recs, ok, damaged
     for line in path.read_text().splitlines():
         if not line.strip():
             continue
-        rec = json.loads(line)
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            damaged += 1
+            continue
         body = {k: v for k, v in rec.items() if k != "hash"}
         digest = hashlib.sha256(
             json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -91,6 +89,57 @@ def read_log(path: Path) -> tuple[list[dict[str, Any]], bool]:
             ok = False
         prev = rec.get("hash")
         recs.append(rec)
+    return recs, ok, damaged
+
+
+class Log:
+    """Append-only JSON lines, each with the hash of the line before it.
+
+    The records of one snapshot are written together in one call, and a record
+    already in the file (same key) is never written again, so a restart after a
+    crash in the middle of a snapshot leaves no duplicate.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.last_hash = GENESIS
+        self.seq = 0
+        self.keys: set[tuple] = set()
+        recs, _, _ = _parse(path)
+        for rec in recs:
+            self.last_hash, self.seq = rec["hash"], rec["seq"]
+            self.keys.add(record_key(rec))
+        if path.exists() and path.stat().st_size and not path.read_bytes().endswith(b"\n"):
+            with path.open("a") as f:  # keep a torn last line apart from what follows
+                f.write("\n")
+
+    def write_many(self, recs: list[dict[str, Any]]) -> int:
+        lines = []
+        for rec in recs:
+            key = record_key(rec)
+            if key in self.keys:
+                continue
+            self.seq += 1
+            full = {"seq": self.seq, "logged_at": _now(), **rec, "prev": self.last_hash}
+            body = json.dumps(full, sort_keys=True, separators=(",", ":"))
+            full["hash"] = hashlib.sha256(body.encode()).hexdigest()
+            lines.append(json.dumps(full, sort_keys=True, separators=(",", ":")) + "\n")
+            self.last_hash = full["hash"]
+            self.keys.add(key)
+        if lines:
+            with self.path.open("a") as f:
+                f.write("".join(lines))
+                f.flush()
+                os.fsync(f.fileno())
+        return len(lines)
+
+    def write(self, rec: dict[str, Any]) -> None:
+        self.write_many([rec])
+
+
+def read_log(path: Path) -> tuple[list[dict[str, Any]], bool]:
+    """The records and whether the hash chain is intact."""
+    recs, ok, _ = _parse(path)
     return recs, ok
 
 
@@ -144,8 +193,9 @@ class Recorder:
             self.done[n] = start - HISTORY_WINDOW - 1
             self._advance(n, until=start, write=False)
             self.done[n] = start
-            if not self.log.seq:
-                self._standing(n, start)
+            # Every subnet's standing warnings, each subnet on its own. After a
+            # restart the warm-up gives the same ones again and the log skips them.
+            self._standing(n, start)
             if logged.get(n, 0) > start:
                 self._advance(n, until=logged[n], write=False)
         return manifest
@@ -162,11 +212,12 @@ class Recorder:
             snap = store.load(netuid, start)
         if snap is None:
             return
+        recs = []
         for nr in snap.neurons:
             f = engine.open_alerts(netuid, nr.hotkey).get(WARNING_CODE)
             if f is None:
                 continue
-            self.log.write({
+            recs.append({
                 "type": "warning", "kind": "open_at_start", "severity": f.severity,
                 "netuid": netuid, "block": start, "snapshot_at": snap.collected_at,
                 "hotkey": nr.hotkey, "registered_at_block": nr.block_at_registration,
@@ -174,6 +225,7 @@ class Recorder:
                 "candidates": f.evidence.get("candidates"),
                 "eta_hours": f.evidence.get("eta_hours"),
             })
+        self.log.write_many(recs)
 
     def _advance(self, netuid: int, until: int | None = None, write: bool = True) -> int:
         count = 0
@@ -190,34 +242,37 @@ class Recorder:
         n = snap.netuid
         evicted, checked, _ = self.steppers[n].step(snap)
         seen = self.seen[n]
-        if write:
-            for e in evicted:
-                self.log.write({
-                    "type": "eviction", "netuid": n, "hotkey": e.life[0],
-                    "registered_at_block": e.life[1], "uid": e.uid,
-                    "last_seen_block": e.last_seen, "gone_by_block": e.gone_by,
-                    "immunity_blocks_left": e.immunity_left,
-                    "snapshots_seen": seen.get(e.life, 0),
-                })
+        recs: list[dict[str, Any]] = []
+        for e in evicted:
+            recs.append({
+                "type": "eviction", "netuid": n, "hotkey": e.life[0],
+                "registered_at_block": e.life[1], "uid": e.uid,
+                "last_seen_block": e.last_seen, "gone_by_block": e.gone_by,
+                "immunity_blocks_left": e.immunity_left,
+                "snapshots_seen": seen.get(e.life, 0),
+            })
         for nr in snap.neurons:
             life = (nr.hotkey, nr.block_at_registration)
             seen[life] = seen.get(life, 0) + 1
+        for c in checked:
+            for a in c.alerts:
+                if a.code != WARNING_CODE:
+                    continue
+                m = c.report.metrics or {}
+                recs.append({
+                    "type": "warning", "kind": a.kind, "severity": a.severity,
+                    "netuid": n, "block": snap.block, "snapshot_at": snap.collected_at,
+                    "hotkey": c.hotkey, "registered_at_block": c.life[1],
+                    "uid": c.report.uid, "rank": m.get("eviction_rank"),
+                    "candidates": m.get("eviction_candidates"),
+                    "eta_hours": m.get("eviction_eta_hours"),
+                })
+        recs.append({"type": "snapshot", "netuid": n, "block": snap.block,
+                     "snapshot_at": snap.collected_at, "neurons": len(snap.neurons)})
         if write:
-            for c in checked:
-                for a in c.alerts:
-                    if a.code != WARNING_CODE:
-                        continue
-                    m = c.report.metrics or {}
-                    self.log.write({
-                        "type": "warning", "kind": a.kind, "severity": a.severity,
-                        "netuid": n, "block": snap.block, "snapshot_at": snap.collected_at,
-                        "hotkey": c.hotkey, "registered_at_block": c.life[1],
-                        "uid": c.report.uid, "rank": m.get("eviction_rank"),
-                        "candidates": m.get("eviction_candidates"),
-                        "eta_hours": m.get("eviction_eta_hours"),
-                    })
-            self.log.write({"type": "snapshot", "netuid": n, "block": snap.block,
-                            "snapshot_at": snap.collected_at, "neurons": len(snap.neurons)})
+            # One write for the whole snapshot, completion record last; anything of it
+            # already written before a crash is skipped by its key.
+            self.log.write_many(recs)
         self.done[n] = snap.block
 
     def poll(self) -> int:
@@ -233,6 +288,32 @@ class Recorder:
             time.sleep(every)
 
 
+def _epoch(v: Any) -> float | None:
+    if v is None:
+        return None
+    if isinstance(v, int | float):
+        return float(v)
+    return _logged(v)
+
+
+def _logged(v: Any) -> float | None:
+    if not v:
+        return None
+    try:
+        return dt.datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _spread(xs: list[float]) -> dict[str, Any] | None:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    return {"count": len(xs), "median": round(statistics.median(xs), 1),
+            "p95": round(xs[min(len(xs) - 1, int(0.95 * len(xs)))], 1),
+            "max": round(xs[-1], 1)}
+
+
 def score(out: str) -> dict[str, Any]:
     """Match logged warnings with logged evictions, per registration."""
     out_dir = Path(out)
@@ -242,16 +323,25 @@ def score(out: str) -> dict[str, Any]:
     subnets: dict[int, dict[str, Any]] = {}
     totals = {"evaluated": 0, "warned": 0, "judged": 0, "right": 0, "pending": 0}
     leads: list[float] = []
+    clock_leads: list[float] = []  # from when the warning was written, not its block
+    delays: list[float] = []  # minutes from snapshot to the warning being written
     for netuid in sorted({int(k) for k in manifest["start_blocks"]}):
         mine = [r for r in recs if r.get("netuid") == netuid]
         snaps = [r for r in mine if r["type"] == "snapshot"]
         last = max((r["block"] for r in snaps), default=None)
         warns: dict[tuple[str, int], list[int]] = {}
+        written: dict[tuple[str, int, int], float] = {}
+        taken = {r["block"]: _epoch(r.get("snapshot_at")) for r in snaps}
         incidents: list[tuple[tuple[str, int], int]] = []
         for r in mine:
             if r["type"] == "warning" and r["kind"] in ("open", "escalate", "open_at_start"):
                 life = (r["hotkey"], r["registered_at_block"])
                 warns.setdefault(life, []).append(r["block"])
+                at = _logged(r.get("logged_at"))
+                written[(*life, r["block"])] = at
+                snap_at = _epoch(r.get("snapshot_at"))
+                if r["kind"] != "open_at_start" and at is not None and snap_at is not None:
+                    delays.append((at - snap_at) / 60)
                 if r["kind"] in ("open", "open_at_start"):
                     incidents.append((life, r["block"]))
         gone: dict[tuple[str, int], list[int]] = {}
@@ -273,6 +363,10 @@ def score(out: str) -> dict[str, Any]:
             if before:
                 warned += 1
                 leads.append((r["last_seen_block"] - min(before)) * BLOCK_SECONDS / 3600)
+                at = written.get((*life, min(before)))
+                seen_at = taken.get(r["last_seen_block"])
+                if at is not None and seen_at is not None:
+                    clock_leads.append((seen_at - at) / 3600)
         judged = right = pending = 0
         for life, b in incidents:
             if last is None or b + horizon > last:
@@ -313,6 +407,11 @@ def score(out: str) -> dict[str, Any]:
             "recall": totals["warned"] / totals["evaluated"] if totals["evaluated"] else None,
             "incident_precision": totals["right"] / totals["judged"] if totals["judged"] else None,
             "median_lead_hours": round(statistics.median(leads), 2) if leads else None,
+            # The same lead measured from the time each warning was written down, so a
+            # snapshot processed late cannot make the warning look earlier than it was.
+            "median_lead_hours_from_written": (round(statistics.median(clock_leads), 2)
+                                               if clock_leads else None),
         },
+        "writing_delay_minutes": _spread(delays),
         "subnets": list(subnets.values()),
     }

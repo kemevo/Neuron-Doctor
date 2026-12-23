@@ -908,6 +908,9 @@ function prospectiveBlock(p) {
         (t.evaluated < 30 ? " (too few to judge yet)" : ""), t.evaluated >= 30 ? "ok" : ""),
       kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
       kpi(fmt.int(t.pending), "warnings whose 48 hours are not over yet"),
+      kpi(t.median_lead_hours_from_written == null ? "-" : fmt.int(Math.round(t.median_lead_hours_from_written * 60)) + " min",
+        "median warning lead, counted from when each warning was written" +
+        (p.writing_delay_minutes ? " (written a median " + p.writing_delay_minutes.median + " min after its snapshot)" : "")),
       kpi(p.log_intact ? "intact" : "broken", "hash chain of the log (" + fmt.int(p.log_records) + " records)" + (gaps ? ", " + gaps + " collector gaps" : ""), p.log_intact ? "ok" : "critical")),
     el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "/api/prospective", download: "neuron-doctor-prospective.json" }, "Download the score"),
       commit ? el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/tree/" + p.engine_commit, rel: "noopener" }, "Frozen rules on GitHub") : null)];
