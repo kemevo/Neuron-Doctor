@@ -47,7 +47,7 @@ const fmt = {
   n: (v, d = 1) => (has(v) ? Number(v).toFixed(d) : "-"),
   int: (v) => (has(v) ? Number(v).toLocaleString("en") : "-"),
   pct: (v, d = 0) => (has(v) ? (v * 100).toFixed(d) + "%" : "-"),
-  sign: (v) => (has(v) ? (v > 0 ? "+" : "") + v.toFixed(0) + "%" : "-"),
+  sign: (v) => { if (!has(v)) return "-"; const r = Math.round(v); return (r > 0 ? "+" : "") + (r === 0 ? 0 : r) + "%"; },
   short: (h) => (h ? h.slice(0, 6) + "…" + h.slice(-4) : "-"),
   ago: (m) => (!has(m) ? "-" : m < 1 ? "just now" : m < 60 ? Math.round(m) + " min ago" : (m / 60).toFixed(1) + " h ago"),
   time: (t) => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC",

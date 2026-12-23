@@ -163,7 +163,7 @@ def check(
         "eviction_rank": risk.rank,
         "eviction_candidates": risk.candidates,
         "registrations_per_day": round(risk.registrations_per_day, 2),
-        "eviction_eta_hours": round(risk.eta_hours, 1) if risk.eta_hours else None,
+        "eviction_eta_hours": round(risk.eta_hours, 2) if risk.eta_hours else None,
         "subnet_full": risk.subnet_full,
     }
 
@@ -232,7 +232,7 @@ def check(
                         "candidates": risk.candidates,
                         "emission_rao": n.emission_rao,
                         "registrations_per_day": round(risk.registrations_per_day, 2),
-                        "eta_hours": round(risk.eta_hours, 1) if risk.eta_hours else None,
+                        "eta_hours": round(risk.eta_hours, 2) if risk.eta_hours else None,
                     },
                     "The next registrations evict the lowest-emission non-immune neurons. "
                     "Raise this neuron's emission or expect deregistration.",
