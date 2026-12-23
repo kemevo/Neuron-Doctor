@@ -106,10 +106,10 @@ class Monitor:
         history = self.store.sample(netuid, block - HISTORY_BLOCKS, block, SAMPLE_BLOCKS)
         order = eviction_order(snap)
         rate = self.store.registrations_per_day(netuid, block)
-        suppressed = subnet_wide_problems(snap)
         alerts: list[tuple[Alert, WatchTarget | None]] = [
             (a, None) for a in self.engine.subnet_notice(snap, snap.collected_at)
         ]
+        suppressed = subnet_wide_problems(snap) | self.engine.subnet_problems(netuid)
         for t in targets:
             report = check(snap, t.hotkey, role=t.role, order=order, rate=rate,
                            history=history[-2:])

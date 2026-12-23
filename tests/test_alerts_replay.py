@@ -1,3 +1,5 @@
+import pytest
+
 from neuron_doctor.alerts import AlertEngine
 from neuron_doctor.fake import SimulatedSubnet
 from neuron_doctor.health import CRITICAL, WARN, Finding, HealthReport
@@ -111,3 +113,41 @@ def test_eviction_close_message_says_where_the_hotkey_stands_now():
     eng.evaluate(later, 0)
     closed = eng.evaluate(HealthReport(1, "5hk", 3, "miner", 0, [], {"eviction_rank": 14}), 0)
     assert closed[0].title == "No longer close to eviction (now number 14 in line)"
+
+
+def test_subnet_notice_does_not_flap_near_the_line():
+    from neuron_doctor.alerts import subnet_wide_fractions
+
+    sim = SimulatedSubnet(seed=3)
+    snap = sim.snapshot()
+    miners = [n for n in snap.neurons if not n.validator_permit]
+
+    def with_zero_share(share):
+        k = round(share * len(miners))
+        for i, n in enumerate(miners):
+            n.incentive = 0.0 if i < k else 0.01
+            n.w_in_count = 3
+        return snap
+
+    eng = AlertEngine()
+    sent = []
+    for share in [0.51, 0.49, 0.51, 0.45, 0.52, 0.30, 0.30, 0.30]:
+        sent += eng.subnet_notice(with_zero_share(share), 0)
+        assert subnet_wide_fractions(snap)["ZERO_INCENTIVE"] == pytest.approx(share, abs=0.02)
+    assert [a.kind for a in sent] == ["subnet_wide", "close"]
+    assert eng.subnet_problems(snap.netuid) == set()
+
+
+def test_codes_dropping_out_one_by_one_send_no_new_notice():
+    sim = SimulatedSubnet(seed=3)
+    snap = sim.snapshot()
+    miners = [n for n in snap.neurons if not n.validator_permit]
+    for n in miners:
+        n.incentive, n.w_in_count = 0.0, 0
+    eng = AlertEngine()
+    first = eng.subnet_notice(snap, 0)
+    assert len(first) == 1 and "NO_VALIDATOR_WEIGHTS" in first[0].code
+    for n in miners:
+        n.w_in_count = 4
+    assert eng.subnet_notice(snap, 0) == [] and eng.subnet_notice(snap, 0) == []
+    assert eng.subnet_problems(snap.netuid) == {"ZERO_INCENTIVE", "LOW_INCENTIVE"}

@@ -155,8 +155,8 @@ def replay(
 
         order = eviction_order(snap)
         rate = _rate(window, snap.block)
-        suppressed = subnet_wide_problems(snap)
         result.alerts.extend(engine.subnet_notice(snap, snap.collected_at))
+        suppressed = subnet_wide_problems(snap) | engine.subnet_problems(snap.netuid)
         if hotkeys is None:
             targets = {n.hotkey for n in snap.neurons} | gone_now
         else:

@@ -26,6 +26,9 @@ from .models import SubnetSnapshot
 
 SUBNET_WIDE_CODES = {"ZERO_INCENTIVE", "LOW_INCENTIVE", "NO_VALIDATOR_WEIGHTS"}
 SUBNET_WIDE_FRACTION = 0.5
+# A subnet-wide problem ends only once its share falls below this, on
+# ``clear`` readings in a row, so a subnet sitting near the line does not flap.
+SUBNET_WIDE_CLEAR_FRACTION = 0.4
 IMMEDIATE_CODES = {"NOT_REGISTERED"}
 # What it means when a finding goes away, when "resolved" would mislead.
 CLOSE_TITLES = {
@@ -55,19 +58,22 @@ class _State:
     open: dict[str, Finding] = field(default_factory=dict)
 
 
-def subnet_wide_problems(snap: SubnetSnapshot) -> set[str]:
-    """Codes that currently hit most miners of the subnet at once."""
+def subnet_wide_fractions(snap: SubnetSnapshot) -> dict[str, float]:
+    """Share of the subnet's miners hit by each code that can be subnet-wide."""
     miners = [n for n in snap.neurons if not n.validator_permit]
     if not miners:
-        return set()
-    out = set()
-    zero_inc = sum(1 for n in miners if n.incentive == 0)
-    if zero_inc / len(miners) >= SUBNET_WIDE_FRACTION:
-        out |= {"ZERO_INCENTIVE", "LOW_INCENTIVE"}
+        return {}
+    zero = sum(1 for n in miners if n.incentive == 0) / len(miners)
+    out = {"ZERO_INCENTIVE": zero, "LOW_INCENTIVE": zero}
     known = [n for n in miners if n.w_in_count is not None]
-    if known and sum(1 for n in known if n.w_in_count == 0) / len(known) >= SUBNET_WIDE_FRACTION:
-        out.add("NO_VALIDATOR_WEIGHTS")
+    if known:
+        out["NO_VALIDATOR_WEIGHTS"] = sum(1 for n in known if n.w_in_count == 0) / len(known)
     return out
+
+
+def subnet_wide_problems(snap: SubnetSnapshot) -> set[str]:
+    """Codes that currently hit most miners of the subnet at once."""
+    return {c for c, f in subnet_wide_fractions(snap).items() if f >= SUBNET_WIDE_FRACTION}
 
 
 class AlertEngine:
@@ -76,26 +82,52 @@ class AlertEngine:
         self.clear = max(1, clear)
         self.urgent_eviction = urgent_eviction
         self._state: dict[tuple[int, str], _State] = {}
-        self._subnet_notice: dict[int, frozenset[str]] = {}
+        self._subnet_active: dict[int, set[str]] = {}
+        self._subnet_low: dict[tuple[int, str], int] = {}
+        self._noticed: set[int] = set()
 
     def open_alerts(self, netuid: int, hotkey: str) -> dict[str, Finding]:
         return dict(self._state.get((netuid, hotkey), _State()).open)
 
+    def subnet_problems(self, netuid: int) -> set[str]:
+        """Codes currently held back on this subnet as subnet-wide."""
+        return set(self._subnet_active.get(netuid, set()))
+
     def subnet_notice(self, snap: SubnetSnapshot, at: float) -> list[Alert]:
-        """One notice when the subnet as a whole degrades (and when it recovers)."""
-        problems = frozenset(subnet_wide_problems(snap))
-        before = self._subnet_notice.get(snap.netuid, frozenset())
-        self._subnet_notice[snap.netuid] = problems
-        if problems == before:
-            return []
-        if problems:
-            return [Alert("subnet_wide", snap.netuid, "", ",".join(sorted(problems)), "warn",
+        """One notice when the subnet as a whole degrades, one when it has recovered.
+
+        A code becomes subnet-wide at ``SUBNET_WIDE_FRACTION`` of miners and stays so
+        until its share is below ``SUBNET_WIDE_CLEAR_FRACTION`` for ``clear``
+        readings. A notice goes out only when a new code joins; codes leaving
+        one by one send nothing until the whole problem has cleared.
+        """
+        fractions = subnet_wide_fractions(snap)
+        active = self._subnet_active.setdefault(snap.netuid, set())
+        new = {c for c, f in fractions.items() if f >= SUBNET_WIDE_FRACTION} - active
+        for code in list(active):
+            key = (snap.netuid, code)
+            if fractions.get(code, 0.0) < SUBNET_WIDE_CLEAR_FRACTION:
+                self._subnet_low[key] = self._subnet_low.get(key, 0) + 1
+                if self._subnet_low[key] >= self.clear:
+                    active.discard(code)
+                    self._subnet_low.pop(key)
+            else:
+                self._subnet_low.pop(key, None)
+        active |= new
+        if new:
+            self._noticed.add(snap.netuid)
+            codes = sorted(active)
+            return [Alert("subnet_wide", snap.netuid, "", ",".join(codes), "warn",
                           snap.block, at, "Most miners on this subnet are affected at once",
-                          {"codes": sorted(problems)},
+                          {"codes": codes,
+                           "share_of_miners": {c: round(fractions[c], 2) for c in sorted(new)}},
                           "Likely a subnet-side issue (validator outage, new release). "
                           "Personal alerts for these codes are held back.")]
-        return [Alert("close", snap.netuid, "", "SUBNET_WIDE", "info", snap.block, at,
-                      "Subnet-wide problem cleared")]
+        if not active and snap.netuid in self._noticed:
+            self._noticed.discard(snap.netuid)
+            return [Alert("close", snap.netuid, "", "SUBNET_WIDE", "info", snap.block, at,
+                          "Subnet-wide problem cleared")]
+        return []
 
     def evaluate(
         self, report: HealthReport, at: float, suppressed: Iterable[str] = ()
