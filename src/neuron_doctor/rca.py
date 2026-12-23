@@ -101,12 +101,15 @@ def _window(history: Sequence[SubnetSnapshot], start: int, end: int) -> list[Sub
 
 
 def diagnose(
-    snap: SubnetSnapshot, hotkey: str, history: Sequence[SubnetSnapshot], *, role: str = "auto"
+    snap: SubnetSnapshot, hotkey: str, history: Sequence[SubnetSnapshot], *, role: str = "auto",
+    rate: float | None = None,
 ) -> Diagnosis:
+    """``rate`` (registrations per day) overrides the one worked out from ``history``,
+    so callers that already have it give the same answer everywhere."""
     history = sorted([s for s in history if s.block < snap.block], key=lambda s: s.block)
     report = check(
-        snap, hotkey, role=role, history=history + [snap],
-        order=eviction_order(snap), rate=registrations_per_day(history + [snap]),
+        snap, hotkey, role=role, history=history + [snap], order=eviction_order(snap),
+        rate=rate if rate is not None else registrations_per_day(history + [snap]),
     )
     n = snap.by_hotkey(hotkey)
     causes: list[Cause] = []

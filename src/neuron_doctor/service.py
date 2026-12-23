@@ -115,6 +115,101 @@ def find_hotkey(store: Store, hotkey: str) -> list[dict[str, Any]]:
     return out
 
 
+def _history(store: Store, snap) -> list:
+    """The history the diagnosis page checks against, so every page gives the same answer."""
+    past = store.sample(snap.netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)
+    return sorted((h for h in past if h.block < snap.block), key=lambda h: h.block) + [snap]
+
+
+def lookup(store: Store, address: str) -> dict[str, Any]:
+    """What a public address is on the recorded subnets: a hotkey, a coldkey, or both.
+
+    Decided from the latest snapshots, not from the address format: the same
+    SS58 address can be a hotkey on one subnet and a coldkey on another.
+    """
+    as_hotkey, as_coldkey = [], []
+    for n in store.netuids():
+        snap = store.latest(n)
+        if snap is None:
+            continue
+        for nr in snap.neurons:
+            role = "validator" if nr.validator_permit else "miner"
+            if nr.hotkey == address:
+                as_hotkey.append({"netuid": n, "uid": nr.uid, "role": role})
+            if nr.coldkey == address:
+                as_coldkey.append({"netuid": n, "uid": nr.uid, "hotkey": nr.hotkey, "role": role})
+    return {"address": address, "as_hotkey": as_hotkey, "as_coldkey": as_coldkey,
+            "kind": ("both" if as_hotkey and as_coldkey else "hotkey" if as_hotkey
+                     else "coldkey" if as_coldkey else "unknown"),
+            "subnets_searched": store.netuids()}
+
+
+RISK_ORDER = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "none": 5}
+
+
+def portfolio(store: Store, coldkey: str) -> dict[str, Any]:
+    """Every neuron this coldkey owns on the recorded subnets, most at risk first.
+
+    One light check per neuron on the latest snapshot (no full root cause
+    analysis): operational health, eviction risk, place, time left, immunity,
+    emission now and about a day earlier, validators weighting it.
+    """
+    from .health import check
+
+    rows: list[dict[str, Any]] = []
+    fresh: dict[int, dict[str, Any]] = {}
+    for netuid in store.netuids():
+        snap = store.latest(netuid)
+        if snap is None:
+            continue
+        mine = [nr for nr in snap.neurons if nr.coldkey == coldkey]
+        if not mine:
+            continue
+        fresh[netuid] = _freshness(snap, store)
+        order = eviction_order(snap)
+        rate = store.registrations_per_day(netuid, snap.block)
+        history = _history(store, snap)
+        day_ago = store.latest(netuid, at_or_before=snap.block - int(86400 / BLOCK_SECONDS))
+        for nr in mine:
+            report = check(snap, nr.hotkey, order=order, rate=rate, history=history)
+            risk = report.eviction_risk
+            before = day_ago.by_hotkey(nr.hotkey) if day_ago is not None else None
+            if before is not None and before.block_at_registration != nr.block_at_registration:
+                before = None  # an earlier registration: not comparable
+            change = ((nr.emission_rao - before.emission_rao) / before.emission_rao * 100
+                      if before is not None and before.emission_rao else None)
+            rows.append({
+                "netuid": netuid, "name": snap.name, "uid": nr.uid, "hotkey": nr.hotkey,
+                "role": "validator" if nr.validator_permit else "miner",
+                "operational_score": report.operational_score, "eviction_risk": risk["level"],
+                "rank": risk["rank"], "candidates": risk["candidates"],
+                "eta_hours": risk["eta_hours"],
+                "immunity_hours": round(immunity_left(nr, snap) * BLOCK_SECONDS / 3600, 1),
+                "emission_alpha": nr.emission_rao / 1e9,
+                "emission_change_pct_24h": round(change, 1) if change is not None else None,
+                "validators_weighting": nr.w_in_count,
+                "findings": [f.code for f in report.findings],
+                "data_status": fresh[netuid]["status"],
+            })
+    rows.sort(key=lambda r: (RISK_ORDER.get(r["eviction_risk"], 9), r["rank"] or 10**6,
+                             r["operational_score"]))
+    count = {k: sum(1 for r in rows if r["eviction_risk"] == k) for k in RISK_ORDER}
+    return {
+        "coldkey": coldkey,
+        "neurons": rows,
+        "summary": {
+            "neurons": len(rows), "subnets": len({r["netuid"] for r in rows}),
+            "critical": count["critical"], "at_risk": count["warn"] + count["watch"],
+            "healthy": count["low"] + count["immune"],
+            "miners": sum(1 for r in rows if r["role"] == "miner"),
+            "validators": sum(1 for r in rows if r["role"] == "validator"),
+        },
+        "data": fresh,
+        "subnets_searched": store.netuids(),
+        "note": "Only the subnets Neuron Doctor records are covered.",
+    }
+
+
 def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
               ) -> dict[str, Any]:
     """Health, eviction risk and likely causes for one hotkey, with evidence."""
@@ -122,7 +217,8 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     if snap is None:
         return {"error": f"no recorded data for subnet {netuid}"}
     history = store.sample(netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)
-    d = diagnose(snap, hotkey, history)
+    # The same registration rate as the subnet page, the simulator and the portfolio.
+    d = diagnose(snap, hotkey, history, rate=store.registrations_per_day(netuid, snap.block))
     h = d.health
     risk = eviction_risk(h)
     targets = []
@@ -295,9 +391,11 @@ def examples(store: Store) -> dict[str, Any]:
         rate = store.registrations_per_day(netuid, snap.block)
         order = [n for n in eviction_order(snap) if not n.validator_permit]
 
-        def first(cands, test, snap=snap, order=order, rate=rate):
+        history = _history(store, snap)
+
+        def first(cands, test, snap=snap, order=order, rate=rate, history=history):
             for n in cands:
-                r = check(snap, n.hotkey, order=order, rate=rate)
+                r = check(snap, n.hotkey, order=order, rate=rate, history=history)
                 if test(r):
                     return entry(snap, n, r)
             return None

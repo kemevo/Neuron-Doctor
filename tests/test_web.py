@@ -162,3 +162,26 @@ def test_freshness_is_judged_per_subnet(client, tmp_path):
     assert service.overall_status([]) == "unknown"
     assert service.data_status(30, 20) == "fresh" and service.data_status(90, 20) == "delayed"
     assert service.data_status(200, 20) == "stale"
+
+
+def test_lookup_and_coldkey_portfolio(client):
+    c, sim, snap = client
+    miner = next(n for n in snap.neurons if not n.validator_permit)
+    ck = miner.coldkey
+    owned = [n for n in snap.neurons if n.coldkey == ck]
+    look = c.get(f"/api/lookup/{ck}").json()
+    assert look["kind"] in ("coldkey", "both") and len(look["as_coldkey"]) == len(owned)
+    assert c.get(f"/api/lookup/{miner.hotkey}").json()["as_hotkey"][0]["uid"] == miner.uid
+    p = c.get(f"/api/portfolio/{ck}").json()
+    assert p["summary"]["neurons"] == len(owned) and p["subnets_searched"] == [sim.netuid]
+    order = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "none": 5}
+    levels = [order[r["eviction_risk"]] for r in p["neurons"]]
+    assert levels == sorted(levels)  # most at risk first
+    for r in p["neurons"]:
+        d = c.get(f"/api/diagnosis/{r['netuid']}/{r['hotkey']}").json()
+        assert d["operational_score"] == r["operational_score"]
+        assert d["eviction_risk"]["level"] == r["eviction_risk"]
+    csv = c.get(f"/api/portfolio/{ck}.csv")
+    assert csv.headers["content-type"].startswith("text/csv")
+    assert len(csv.text.strip().splitlines()) == len(owned) + 1
+    assert c.get("/api/lookup/not-an-address").status_code == 422

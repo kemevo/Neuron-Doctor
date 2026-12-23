@@ -133,14 +133,14 @@ function gauge(score, label) {
 
 // ---------------------------------------------------------------- home
 async function home() {
-  const input = el("input", { placeholder: "Public hotkey, e.g. 5F211o… (SS58 address)", "aria-label": "Public hotkey",
+  const input = el("input", { placeholder: "Public coldkey or hotkey (SS58 address)", "aria-label": "Public coldkey or hotkey",
     autocomplete: "off", spellcheck: "false", enterkeyhint: "go" });
   const msg = el("p", { class: "err small", role: "alert" });
   const go = (e) => {
     if (e) e.preventDefault();
     const v = input.value.trim();
-    if (!SS58.test(v)) { msg.textContent = "That does not look like a public SS58 hotkey address."; return; }
-    location.hash = "#/check/" + v;
+    if (!SS58.test(v)) { msg.textContent = "That does not look like a public SS58 address."; return; }
+    location.hash = "#/address/" + v;
   };
   const status = el("div", { class: "pill" }, el("span", { class: "dot" }), "Loading mainnet data…");
   const examples = el("div", { class: "examples" }, el("span", { class: "muted small" }, "Finding example miners…"));
@@ -708,6 +708,71 @@ function hookChart(s, tip, frames, onPick) {
   s.addEventListener("click", (ev) => onPick(indexAt(ev)));
 }
 
+// ---------------------------------------------------------------- address and portfolio
+// The address decides nothing by its format: the recorded snapshots say whether
+// it is a hotkey, a coldkey, or both.
+async function address(addr) {
+  if (!SS58.test(addr)) { fail(new Error("That does not look like a public SS58 address.")); return; }
+  busy("Looking this address up on the recorded subnets…");
+  let l;
+  try { l = await api("lookup/" + addr); } catch (e) { fail(e); return; }
+  if (l.kind === "hotkey") { location.replace("#/check/" + addr); return; }
+  if (l.kind === "coldkey") { location.replace("#/portfolio/" + addr); return; }
+  if (l.kind === "both") {
+    put(app, el("h1", { class: "page" }, "This address is both a hotkey and a coldkey"),
+      el("p", { class: "lead" }, "It is registered as a hotkey on " + l.as_hotkey.map((h) => "SN" + h.netuid).join(", ") +
+        ", and it owns " + l.as_coldkey.length + " neuron" + (l.as_coldkey.length === 1 ? "" : "s") + " as a coldkey."),
+      el("div", { class: "row" }, el("a", { class: "btn", href: "#/check/" + addr }, "Diagnose the hotkey"),
+        el("a", { class: "btn ghost", href: "#/portfolio/" + addr }, "Open the coldkey's portfolio")));
+    return;
+  }
+  put(app, el("h1", { class: "page" }, "Not found on a monitored subnet"),
+    el("p", { class: "lead" }, "No neuron on subnets " + l.subnets_searched.join(", ") + " has this address as its hotkey or its coldkey right now. " +
+      "Only these subnets are recorded."),
+    el("div", { class: "row" }, el("a", { class: "btn ghost", href: "#/" }, "Back"), el("a", { class: "btn ghost", href: "#/replay" }, "Watch a real eviction")));
+}
+
+async function portfolioPage(coldkey) {
+  busy("Checking every neuron this coldkey owns…");
+  let p;
+  try { p = await api("portfolio/" + coldkey); } catch (e) { fail(e); return; }
+  const s = p.summary;
+  const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", none: "" };
+  const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", none: "-" };
+  const filters = { all: () => true, critical: (r) => r.eviction_risk === "critical", risk: (r) => ["critical", "warn", "watch"].includes(r.eviction_risk),
+    miners: (r) => r.role === "miner", validators: (r) => r.role === "validator" };
+  const body = el("tbody", {});
+  const draw = (key) => {
+    for (const b of seg.children) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+    put(body, p.neurons.filter(filters[key]).map((r) => el("tr", {},
+      el("td", {}, el("a", { href: "#/subnet/" + r.netuid }, "SN" + r.netuid)), el("td", { class: "num" }, r.uid),
+      el("td", {}, el("span", { class: "mono small" }, fmt.short(r.hotkey))), el("td", {}, r.role),
+      el("td", { class: "num" }, r.operational_score), el("td", {}, tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk])),
+      el("td", { class: "num" }, r.rank ? r.rank + "/" + r.candidates : "-"), el("td", { class: "num" }, has(r.eta_hours) ? fmt.hours(r.eta_hours) : "-"),
+      el("td", { class: "num" }, r.immunity_hours > 0 ? fmt.hours(r.immunity_hours) : "-"),
+      el("td", { class: "num" }, fmt.sign(r.emission_change_pct_24h)), el("td", { class: "num" }, has(r.validators_weighting) ? r.validators_weighting : "-"),
+      el("td", {}, r.data_status === "fresh" ? "" : tag(r.data_status, r.data_status === "stale" ? "critical" : "warn")),
+      el("td", {}, el("a", { href: "#/check/" + r.hotkey + "/" + r.netuid }, "Diagnose →")))));
+  };
+  const seg = el("div", { class: "seg", role: "group", "aria-label": "Filter" },
+    [["all", "All"], ["critical", "Critical"], ["risk", "At risk"], ["miners", "Miners"], ["validators", "Validators"]].map(([k, t]) =>
+      el("button", { type: "button", "data-key": k, onclick: () => draw(k) }, t)));
+  put(app,
+    el("div", { class: "eyebrow" }, "Coldkey portfolio"),
+    el("h1", { class: "page" }, s.neurons + " neuron" + (s.neurons === 1 ? "" : "s") + " on " + s.subnets + " subnet" + (s.subnets === 1 ? "" : "s")),
+    el("div", { class: "row" }, el("span", { class: "hk" }, coldkey)),
+    el("div", { class: "grid g4 mt" }, kpi(fmt.int(s.critical), "critical: next in line", s.critical ? "critical" : ""),
+      kpi(fmt.int(s.at_risk), "at risk or watch", s.at_risk ? "warn" : ""), kpi(fmt.int(s.healthy), "low risk or immune", "ok"),
+      kpi(fmt.int(s.miners) + " / " + fmt.int(s.validators), "miners / validators")),
+    el("div", { class: "row mt" }, seg, el("a", { class: "btn ghost small", href: "/api/portfolio/" + coldkey + ".csv" }, "Download CSV")),
+    el("div", { class: "scroll mt" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Subnet", "UID", "Hotkey", "Role", "Health", "Eviction risk", "Place", "Time left", "Immunity", "Emission 24 h", "Validators", "Data", ""].map((t, k) =>
+        el("th", { class: [1, 4, 6, 7, 8, 9, 10].includes(k) ? "num" : "" }, t)))), body)),
+    el("p", { class: "small faint mt" }, "Most at risk first. Health is operational health; the eviction risk is the place in line, judged apart. " +
+      p.note + " Recorded subnets: " + p.subnets_searched.join(", ") + "."));
+  draw("all");
+}
+
 // ---------------------------------------------------------------- status
 async function statusPage() {
   busy("Checking the recorded data…");
@@ -902,6 +967,8 @@ function route() {
   if (parts[0] === "integrations") return integrations();
   if (parts[0] === "api") return apiRef();
   if (parts[0] === "status") return statusPage();
+  if (parts[0] === "address" && parts[1]) return address(parts[1]);
+  if (parts[0] === "portfolio" && parts[1]) return portfolioPage(parts[1]);
   return home();
 }
 window.addEventListener("hashchange", route);

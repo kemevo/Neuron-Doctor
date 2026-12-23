@@ -159,6 +159,29 @@ def create_app(
     def docs():
         return RedirectResponse("/#/api")
 
+    @app.get("/api/lookup/{address}")
+    def lookup(address: str) -> dict:
+        """What a public address is on the recorded subnets: hotkey, coldkey or both."""
+        return service.lookup(store(), hotkey_ok(address))
+
+    @app.get("/api/portfolio/{coldkey}.csv", response_class=PlainTextResponse)
+    def portfolio_csv(coldkey: str):
+        """The same portfolio as CSV."""
+        p = service.portfolio(store(), hotkey_ok(coldkey))
+        cols = ["netuid", "uid", "hotkey", "role", "operational_score", "eviction_risk", "rank",
+                "candidates", "eta_hours", "immunity_hours", "emission_alpha",
+                "emission_change_pct_24h", "validators_weighting", "data_status"]
+        rows = [",".join(cols)] + [",".join("" if r.get(c) is None else str(r.get(c))
+                                            for c in cols) for r in p["neurons"]]
+        return PlainTextResponse("\n".join(rows) + "\n", media_type="text/csv",
+                                 headers={"Content-Disposition":
+                                          'attachment; filename="neuron-doctor-portfolio.csv"'})
+
+    @app.get("/api/portfolio/{coldkey}")
+    def portfolio(coldkey: str) -> dict:
+        """Every neuron a coldkey owns on the recorded subnets, most at risk first."""
+        return service.portfolio(store(), hotkey_ok(coldkey))
+
     @app.get("/api/find/{hotkey}")
     def find(hotkey: str) -> list[dict]:
         """Subnets where this hotkey is registered now, with its uid and role."""
