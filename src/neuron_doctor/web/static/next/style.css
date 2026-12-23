@@ -79,6 +79,7 @@ p { margin: 0 0 12px; }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
 .kpi b { display: block; font: 600 28px/1.15 var(--mono); letter-spacing: -.02em; }
 .kpi span { color: var(--muted); font-size: 13px; }
+.kpi b.sm { font-size: 20px; margin: 2px 0; }
 .kpi.ok b { color: var(--ok); } .kpi.warn b { color: var(--warn); } .kpi.critical b { color: var(--bad); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .spread { justify-content: space-between; }
@@ -169,7 +170,7 @@ summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+th { color: var(--muted); font: 500 12px var(--sans); text-transform: uppercase; letter-spacing: .04em; }
 td.num, th.num { text-align: right; }
 tr:hover td { background: var(--surface-2); }
 .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }

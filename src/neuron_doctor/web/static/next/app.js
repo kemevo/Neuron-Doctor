@@ -16,17 +16,17 @@ function el(tag, attrs = {}, ...children) {
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? "" : v);
   }
-  append(e, children);
+  append(e, ...children);
   return e;
 }
-function append(parent, children) {
+function append(parent, ...children) {
   for (const c of [children].flat(Infinity)) {
     if (c === null || c === undefined || c === false || c === "") continue;
     parent.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return parent;
 }
-function put(parent, ...children) { parent.replaceChildren(); return append(parent, children); }
+function put(parent, ...children) { parent.replaceChildren(); return append(parent, ...children); }
 function svg(tag, attrs = {}, text) {
   const e = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v);
@@ -55,7 +55,7 @@ const fmt = {
   hours: (h) => {
     if (!has(h)) return "-";
     const m = Math.round(h * 60);
-    return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " m";
+    return m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
   },
   range: (a, b) => (has(a) && has(b) ? (a === b ? fmt.n(a) : fmt.n(a) + "–" + fmt.n(b)) + " h" : "-"),
   code: (c) => (c || "").replace(/_/g, " ").toLowerCase(),
@@ -278,7 +278,7 @@ async function check(hotkey, netuidWanted, tabWanted) {
   const show = (key) => {
     for (const b of tabs.children) b.setAttribute("aria-selected", String(b.dataset.key === key));
     history.replaceState(null, "", "#/check/" + hotkey + "/" + pick.netuid + "/" + key);
-    put(body, el("p", { class: "muted skeleton" }, "Loading…"));
+    put(body, el("p", { class: "muted skeleton" }, key === "timeline" ? "Reading a week of snapshots, this can take up to half a minute…" : "Loading…"));
     views[key][1](pick.netuid, hotkey).then((v) => put(body, v)).catch((e) => put(body, el("p", { class: "err" }, e.message)));
   };
   for (const [key, [label]] of Object.entries(views)) {
@@ -429,7 +429,7 @@ function simTable(s) {
   const target = (t) => t.emission_rao === null ? ["not possible", "fewer candidates than that"] :
     t.already ? ["already there", ""] :
     t.change_pct === null ? ["needs " + (t.emission_rao <= 1 ? "any emission above zero" : (t.emission_rao / 1e9).toFixed(4) + " α per epoch"), "it earns nothing now"] :
-    ["+" + t.change_pct.toFixed(1) + "% emission", (t.emission_rao / 1e9).toFixed(4) + " α per epoch"];
+    [(t.change_pct < 0.1 ? "+<0.1%" : "+" + t.change_pct.toFixed(1) + "%") + " emission", (t.emission_rao / 1e9).toFixed(4) + " α per epoch"];
   return el("div", { class: "stack" },
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Scenario"), el("th", { class: "num" }, "Place in line"), el("th", { class: "num" }, "Time left"), el("th", {}, "Outlook"))),
@@ -441,7 +441,7 @@ function simTable(s) {
     el("div", { class: "grid g3" }, s.targets.map((t) => {
       const [a, b] = target(t);
       return el("div", { class: "kpi" + (t.already ? " ok" : "") }, el("span", {}, "outside the first " + t.places),
-        el("b", { class: "small" }, a), b ? el("span", {}, b) : null);
+        el("b", { class: "sm" }, a), b ? el("span", {}, b) : null);
     })),
     el("p", { class: "small faint" }, s.assumptions.join(" ") + " A simulation is a conditional estimate, not a promise."));
 }
@@ -450,7 +450,8 @@ async function timelineView(netuid, hotkey) {
   const t = await api("timeline/" + netuid + "/" + hotkey);
   if (!t.events.length) return el("p", { class: "muted" }, "Nothing has changed for this hotkey in the last week of recording.");
   const sevOfKind = (k) => /dereg|evict|lost|stopped|zero|drop/.test(k) ? "critical" : /immun|rank|warn|fell|down/.test(k) ? "warn" : /regist|gain|rose|up/.test(k) ? "ok" : "";
-  const detail = (o) => Object.entries(o || {}).map(([k, v]) => el("span", {}, k.replace(/_/g, " ") + " ", el("b", {}, typeof v === "object" ? JSON.stringify(v) : String(v))));
+  const val = (v) => typeof v === "number" && !Number.isInteger(v) ? +v.toPrecision(4) : typeof v === "object" ? JSON.stringify(v) : v;
+  const detail = (o) => Object.entries(o || {}).map(([k, v]) => el("span", {}, k.replace(/_/g, " ") + " ", el("b", {}, String(val(v)))));
   return el("div", { class: "tl" }, [...t.events].reverse().map((e) => el("div", { class: "tl-item " + sevOfKind(e.kind) },
     el("div", { class: "row" }, el("b", {}, fmt.code(e.kind)), el("span", { class: "mono faint small" }, fmt.time(e.at) + " · block " + e.block)),
     el("div", { class: "ev" }, detail(e.detail)))));
@@ -489,8 +490,8 @@ function rankChart(r, at, opts = {}) {
   s.append(svg("rect", { x: L, width: W - L - R, y: T, height: y(1.5) - T, fill: "var(--bad)", "fill-opacity": .12 }));
   s.append(svg("rect", { x: L, width: W - L - R, y: y(1.5), height: y(3.5) - y(1.5), fill: "var(--warn)", "fill-opacity": .1 }));
   if (!opts.mini) {
-    s.append(svg("text", { x: W - R - 4, y: T + 12, "text-anchor": "end" }, "critical zone (place 1)"));
-    s.append(svg("text", { x: W - R - 4, y: y(1.5) + 14, "text-anchor": "end" }, "warning zone (places 2–3)"));
+    s.append(svg("text", { x: L + 8, y: T + 13 }, "critical zone (place 1)"));
+    s.append(svg("text", { x: L + 8, y: y(1.5) + 14 }, "warning zone (places 2–3)"));
     for (const v of [1, 3, 10, 30, maxR].filter((v, k, a) => v <= maxR && a.indexOf(v) === k)) {
       s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }));
       s.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, v === maxR && maxR >= 80 ? maxR + "+" : String(v)));
@@ -509,7 +510,10 @@ function rankChart(r, at, opts = {}) {
   const mark = (m, color, label, row) => {
     if (!m || m.i < 0) return;
     s.append(svg("line", { x1: x(m.i), x2: x(m.i), y1: T, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }));
-    if (!opts.mini) s.append(svg("text", { x: x(m.i) + 4, y: H - B - 6 - row * 14, fill: color }, label));
+    if (opts.mini) return;
+    const right = x(m.i) > W * 0.7;
+    s.append(svg("text", { x: x(m.i) + (right ? -5 : 5), y: y(3.5) + 16 + row * 15, fill: color,
+      "text-anchor": right ? "end" : "start" }, label));
   };
   mark(marks.problem, "var(--accent-2)", "first problem", 3);
   mark(marks.warning, "var(--warn)", "eviction warning", 2);
@@ -562,18 +566,17 @@ async function replay() {
     const actual = goneAt && f.registered && lastIn ? [Math.max(0, (lastIn.at - f.at) / 3600), (goneAt - f.at) / 3600] : null;
     put(panel,
       el("p", { class: "mono faint small" }, fmt.time(f.at) + " · block " + f.block + " · snapshot " + (i + 1) + " of " + frames.length),
-      el("div", { class: "diag" },
-        el("div", { class: "card" }, f.registered ? gauge(f.score, "health score") :
-          el("div", { class: "gauge" }, el("div", { class: "val critical" }, "gone"), el("div", { class: "lbl" }, "deregistered"))),
+      f.registered ? null : resultCard(r, marks, () => { slider.value = 0; draw(); }),
+      !f.registered ? null : el("div", { class: "diag" },
+        el("div", { class: "card" }, gauge(f.score, "health score")),
         el("div", { class: "grid g3" },
           kpi(f.rank ? f.rank + " / " + f.candidates : f.registered ? "immune" : "-", "place in line",
             f.rank === 1 ? "critical" : f.rank && f.rank <= 3 ? "warn" : ""),
           kpi(has(f.eta_hours) ? "≈ " + fmt.hours(f.eta_hours) : "-", "estimated time left"),
-          kpi(actual ? fmt.hours(actual[0]) + "–" + fmt.hours(actual[1]) : "-", "time it actually had left"),
+          kpi(actual ? fmt.range(actual[0], actual[1]) : "-", "time it actually had left"),
           kpi(has(f.validators_weighting) ? f.validators_weighting : "-", "validators weighting it", f.validators_weighting === 0 ? "critical" : ""),
           kpi(has(f.emission_alpha) ? f.emission_alpha.toFixed(4) : "-", "emission, α per epoch"),
           kpi(sent.length, "alerts sent so far"))),
-      f.registered ? null : resultCard(r, marks, () => { slider.value = 0; draw(); }),
       el("h3", { class: "mt" }, "Alert log"),
       sent.length ? el("ul", { class: "log card" }, sent.map((a) => el("li", {},
         el("span", { class: "when" }, fmt.time(a.at)), tag(a.kind === "escalate" ? "escalated" : a.kind, a.severity),
@@ -754,20 +757,22 @@ function integrations() {
 
 async function apiRef() {
   busy("Loading the API reference…");
-  let spec;
+  let spec, ex;
   try {
     const r = await fetch("/api/openapi.json");
     spec = await r.json();
+    ex = await api("examples").catch(() => null);
   } catch (e) { fail(e); return; }
+  const sample = ex && (ex.at_risk || ex.healthy || ex.critical);
   const rows = [];
   for (const [path, ops] of Object.entries(spec.paths || {})) {
     for (const [method, op] of Object.entries(ops)) {
       const params = (op.parameters || []).map((p) => p.name + (p.in === "query" ? "=" : "") + (p.required ? "" : " (optional)"));
-      const example = path.replace("{netuid}", "102").replace("{hotkey}", "5F211ox8pCqPHY8dQnPDneB3jUaiP1L2jEHN9LgHm86XXbvE");
+      const example = sample ? path.replace("{netuid}", sample.netuid).replace("{hotkey}", sample.hotkey) : path;
       rows.push(el("div", { class: "endpoint" }, el("span", { class: "m" }, method.toUpperCase()),
         el("div", {}, el("div", { class: "p" }, path), el("div", { class: "small muted" }, op.description || op.summary || ""),
           params.length ? el("div", { class: "ev" }, params.map((p) => el("span", {}, p))) : null,
-          path.includes("{") ? null : el("a", { class: "small", href: example, rel: "noopener" }, "Open " + example))));
+          example.includes("{") ? null : el("a", { class: "small mono", href: example, rel: "noopener" }, "Try " + example.replace(/([A-Za-z0-9]{6})[A-Za-z0-9]{36,}([A-Za-z0-9]{4})/, "$1…$2")))));
     }
   }
   put(app,

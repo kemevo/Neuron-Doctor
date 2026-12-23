@@ -96,12 +96,14 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict:
+        """Is recorded data available, and how fresh is it."""
         subs = service.subnets(store())
         return {"ok": bool(subs), "subnets": len(subs),
                 "newest_minutes": min((s["age_minutes"] for s in subs), default=None)}
 
     @app.get("/api/subnets")
     def subnets() -> list[dict]:
+        """Monitored subnets with name, size and the age of the latest snapshot."""
         return service.subnets(store())
 
     cache: dict[str, tuple[float, Any]] = {}
@@ -122,18 +124,22 @@ def create_app(
 
     @app.get("/api/find/{hotkey}")
     def find(hotkey: str) -> list[dict]:
+        """Subnets where this hotkey is registered now, with its uid and role."""
         return service.find_hotkey(store(), hotkey_ok(hotkey))
 
     @app.get("/api/diagnosis/{netuid}/{hotkey}")
     def diagnosis(netuid: int, hotkey: str) -> dict:
+        """Health score, eviction place and time left, likely causes with on-chain evidence."""
         return answer(service.diagnosis(store(), netuid, hotkey_ok(hotkey)))
 
     @app.get("/api/line/{netuid}")
     def line(netuid: int, top: int = 10) -> dict:
+        """The neurons next in line to be evicted, and whose immunity ends soon."""
         return answer(service.eviction_line(store(), netuid, min(max(top, 1), 50)))
 
     @app.get("/api/survival/{netuid}/{hotkey}")
     def survival(netuid: int, hotkey: str, change: float = 0.0) -> dict:
+        """Place in line and time left if emission or the registration rate changed."""
         if not -100 < change <= 1000:
             raise HTTPException(422, "change must be between -100 and 1000 percent")
         extra = (change,) if change else ()
@@ -141,10 +147,12 @@ def create_app(
 
     @app.get("/api/xray/{netuid}/{hotkey}")
     def xray(netuid: int, hotkey: str) -> dict:
+        """Each validator's weight on this miner now and a day ago, and who stopped."""
         return service.validator_xray(store(), netuid, hotkey_ok(hotkey))
 
     @app.get("/api/timeline/{netuid}/{hotkey}")
     def timeline(netuid: int, hotkey: str) -> dict:
+        """What changed for this hotkey over the last week, in order."""
         return answer(service.timeline(store(), netuid, hotkey_ok(hotkey)))
 
     def static_json(path: str | None, what: str) -> Any:
@@ -154,6 +162,7 @@ def create_app(
 
     @app.get("/api/accuracy")
     def accuracy() -> Any:
+        """Replay of every recorded deregistration: recall, precision, lead time."""
         return static_json(accuracy_path, "accuracy report")
 
     @app.get("/api/accuracy.csv", response_class=PlainTextResponse)
@@ -182,6 +191,7 @@ def create_app(
 
     @app.get("/api/replay")
     def replay() -> Any:
+        """The recorded subnet 102 eviction, frame by frame, with the alerts sent."""
         return static_json(replay_path, "incident replay")
 
     if STATIC.exists():
