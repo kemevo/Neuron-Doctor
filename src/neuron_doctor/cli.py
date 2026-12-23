@@ -409,5 +409,77 @@ def export_openmetrics(
     console.print(f"wrote {n} samples to {out}")
 
 
+@app.command("export-dataset")
+def export_dataset(
+    out: Path = typer.Option(..., help="New SQLite file to write (.gz to compress)."),
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to copy from."),
+    netuid: list[int] = typer.Option(..., help="Subnet(s) to copy."),
+    start_block: int = typer.Option(None, help="First block to include."),
+    end_block: int = typer.Option(None, help="Last block to include."),
+) -> None:
+    """Copy part of the recorded data into a small, shareable dataset."""
+    from .dataset import export_dataset as run
+
+    n = run(db, out, netuid, start_block, end_block)
+    console.print(f"wrote {n} snapshots to {out}")
+
+
+@app.command("demo")
+def demo_cmd(
+    dataset: Path = typer.Option(
+        Path("demo/sn102-eviction.sqlite.gz"), help="Dataset from export-dataset."
+    ),
+    netuid: int = typer.Option(None, help="Subnet (default: from the dataset's notes)."),
+    hotkey: str = typer.Option(None, help="Hotkey (default: from the dataset's notes)."),
+) -> None:
+    """Replay a recorded incident: the alerts the engine sends, the timeline, the diagnosis."""
+    from datetime import UTC, datetime
+
+    from .dataset import open_dataset
+    from .health import check
+    from .replay import HISTORY_WINDOW, replay
+    from .timeline import build_timeline
+
+    def when(ts: float) -> str:
+        return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+    with open_dataset(dataset) as (store, notes):
+        netuid = netuid if netuid is not None else notes.get("netuid")
+        hotkey = hotkey or notes.get("hotkey")
+        if netuid is None or not hotkey:
+            console.print("[red]give --netuid and --hotkey (the dataset has no notes)[/red]")
+            raise typer.Exit(2)
+        if notes.get("story"):
+            console.print(f"[bold]{notes['story']}[/bold]\n")
+
+        console.rule("Alerts the engine sends (replayed over the recording)")
+        res = replay(store.iter_snapshots(netuid), hotkeys={hotkey})
+        mine = [a for a in res.alerts if a.hotkey == hotkey]
+        for a in mine:
+            console.print(f"{when(a.at)}  {a.kind:9} {a.severity:8} {a.code:16} {a.title}")
+        if not mine:
+            console.print("no alerts for this hotkey")
+
+        console.rule("Incident timeline")
+        for e in build_timeline(list(store.iter_snapshots(netuid)), hotkey):
+            console.print(f"{when(e.at)}  {e.kind:22} {json.dumps(e.detail)}")
+
+        first = next((a for a in mine if a.kind == "open" and a.code != "NOT_REGISTERED"), None)
+        if first is not None:
+            console.rule(f"Diagnosis at the first warning (block {first.block})")
+            snap = store.latest(netuid, at_or_before=first.block)
+            history = list(
+                store.iter_snapshots(netuid, snap.block - HISTORY_WINDOW, snap.block)
+            )
+            _print_report(check(snap, hotkey, history=history))
+            evicted = [a for a in mine if a.code == "NOT_REGISTERED" and a.kind == "open"]
+            if evicted:
+                lead = (evicted[0].at - first.at) / 3600
+                console.print(f"\n[bold]warned {lead:.1f} h before the deregistration[/bold]")
+
+        console.rule("Score over the whole recording, all hotkeys")
+        console.print_json(json.dumps(replay(store.iter_snapshots(netuid)).summary()))
+
+
 def main() -> None:  # pragma: no cover
     app()
