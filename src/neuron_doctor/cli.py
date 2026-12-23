@@ -212,7 +212,13 @@ def _print_report(report) -> None:
         f"[bold]netuid {report.netuid}[/bold] hotkey {report.hotkey} "
         f"uid {report.uid} role {report.role} block {report.block}"
     )
-    console.print(f"health score [{color}]{report.score}/100[/{color}]")
+    op = report.operational_score
+    color = "green" if op >= 85 else "yellow" if op >= 60 else "red"
+    risk = report.eviction_risk
+    rc = {"critical": "red", "warn": "yellow", "watch": "yellow"}.get(risk["level"], "green")
+    place = (f" (place {risk['rank']} of {risk['candidates']})" if risk["rank"] else "")
+    console.print(f"operational health [{color}]{report.operational_score}/100[/{color}] · "
+                  f"eviction risk [{rc}]{risk['level']}[/{rc}]{place}")
     for f in report.findings:
         c = {"critical": "red", "warn": "yellow", "info": "cyan"}[f.severity]
         console.print(f"[{c}]{f.severity.upper():8}[/{c}] {f.code}: {f.title}")
@@ -262,6 +268,8 @@ def check_cmd(
     if as_json:
         out = asdict(report)
         out["score"] = report.score
+        out["operational_score"] = report.operational_score
+        out["eviction_risk"] = report.eviction_risk
         out["headline"] = d.headline
         out["causes"] = [
             {**asdict(c), "confidence": c.confidence} for c in d.causes

@@ -75,7 +75,9 @@ class Diagnosis:
 
     @property
     def headline(self) -> str:
-        parts = [f"health {self.health.score}/100"]
+        risk = self.health.eviction_risk["level"]
+        parts = [f"operational health {self.health.operational_score}/100",
+                 f"eviction risk {risk}"]
         span = f"{self.change_hours:.0f}h" if self.change_hours else "24h"
         if self.own_change_pct is not None:
             parts.append(f"your emission {self.own_change_pct:+.0f}% in {span}")

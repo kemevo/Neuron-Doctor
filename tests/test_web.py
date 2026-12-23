@@ -97,6 +97,10 @@ def test_examples_docs_redirect_and_csv(client, tmp_path):
     assert "/api/examples" in c.get("/api/openapi.json").json()["paths"]
     acc = tmp_path / "acc2.json"
     acc.write_text(json.dumps({"subnets": [{"netuid": 13, "blocks": [1, 2], "recall": 0.9,
+                                            "incident_precision": 0.8,
+                                            "eviction_incidents_judged": 10,
+                                            "unnecessary_incidents": 2,
+                                            "matched_by_hotkey": {"recall": 0.95},
                                             "deregistrations_excluded": {"seen_once": 2}}]}))
     app = create_app(str(tmp_path / "db.sqlite"), accuracy_path=str(acc), per_minute=1000)
     csv = TestClient(app).get("/api/accuracy.csv")
@@ -104,6 +108,9 @@ def test_examples_docs_redirect_and_csv(client, tmp_path):
     lines = csv.text.strip().splitlines()
     assert lines[0].startswith("netuid,") and lines[1].startswith("13,")
     assert "seen_once=2" in lines[1]
+    row = dict(zip(lines[0].split(","), lines[1].split(","), strict=True))
+    assert row["incident_precision"] == "0.8" and row["eviction_incidents_judged"] == "10"
+    assert row["unnecessary_incidents"] == "2" and row["recall_matched_by_hotkey"] == "0.95"
 
 
 def test_eviction_risk_is_shown_apart_from_health_with_labelled_evidence(client):

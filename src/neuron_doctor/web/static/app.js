@@ -210,8 +210,8 @@ async function home() {
         el("div", { class: "eyebrow" }, "See it happen before it is too late"),
         el("div", { class: "big mt" }, fmt.hours(lo) + " – " + fmt.hours(hi)),
         el("p", { class: "muted" }, "of warning before a real miner on subnet " + rep.netuid + " was deregistered. Its first " +
-          "problem (" + fmt.code(rep.summary.first_problem) + ") was flagged " + fmt.n(rep.summary.first_problem_lead_hours) +
-          " h before the end."),
+          "problem (" + fmt.code(rep.summary.first_problem) + ") was flagged " + fmt.hours(rep.summary.first_problem_lead_hours) +
+          " before the end."),
         el("div", { class: "row" }, el("a", { class: "btn", href: "#/replay" }, "▶ Replay the real incident"),
           el("a", { class: "btn ghost", href: "#/accuracy" }, "How accurate is it?"))),
       el("div", {}, miniRank(rep))));
@@ -362,21 +362,26 @@ async function diagView(netuid, hotkey) {
 
 // Personal baseline: kept in this browser only, compared with the next check.
 function baselineBox(netuid, hotkey, d) {
-  const key = "nd-baseline:" + netuid + ":" + hotkey;
+  // v2: operational health (eviction line left out). An older baseline saved the
+  // overall score, which is not comparable, so it is set aside rather than compared.
+  const key = "nd-baseline-v2:" + netuid + ":" + hotkey;
+  const oldKey = "nd-baseline:" + netuid + ":" + hotkey;
   const box = el("details", { open: true });
-  const now = { at: Date.now(), score: d.score, rank: d.metrics.eviction_rank,
+  const now = { v: 2, at: Date.now(), op: has(d.operational_score) ? d.operational_score : null,
+    risk: d.eviction_risk ? d.eviction_risk.level : null, rank: d.metrics.eviction_rank,
     emission: d.metrics.emission_rao, incentive: d.metrics.incentive, block: d.data.block };
-  const cell = (v) => el("td", { class: "num" }, has(v) ? +Number(v).toFixed(4) : "-");
+  const cell = (v) => el("td", { class: "num" }, !has(v) ? "-" : typeof v === "string" ? v : +Number(v).toFixed(4));
   const render = () => {
     const saved = JSON.parse(localStorage.getItem(key) || "null");
     put(box, el("summary", {}, "Personal baseline"));
     if (!saved) {
       box.append(el("p", { class: "small muted" }, "Save this check before you change the miner, then come back to see what moved. It stays in this browser only."));
+      if (localStorage.getItem(oldKey)) box.append(el("p", { class: "small muted" }, "A baseline saved before 24 December used the old overall score, which is not comparable with operational health, so it is not shown. Save a new one."));
     } else {
       box.append(el("p", { class: "small muted" }, "Saved " + new Date(saved.at).toLocaleString() + " at block " + saved.block + "."),
         el("div", { class: "scroll" }, el("table", {},
           el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Then"), el("th", { class: "num" }, "Now"))),
-          el("tbody", {}, [["Health score", saved.score, now.score], ["Place in line", saved.rank, now.rank],
+          el("tbody", {}, [["Operational health", saved.op, now.op], ["Eviction risk", saved.risk, now.risk], ["Place in line", saved.rank, now.rank],
             ["Emission (α per epoch)", has(saved.emission) ? saved.emission / 1e9 : null, has(now.emission) ? now.emission / 1e9 : null],
             ["Incentive", saved.incentive, now.incentive]].map(([n, a, b]) => el("tr", {}, el("td", {}, n), cell(a), cell(b)))))),
         el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet median above."));
@@ -594,7 +599,8 @@ async function replay() {
       el("p", { class: "mono faint small" }, fmt.time(f.at) + " · block " + f.block + " · snapshot " + (i + 1) + " of " + frames.length),
       f.registered ? null : resultCard(r, marks, () => { slider.value = 0; draw(); }),
       !f.registered ? null : el("div", { class: "diag" },
-        el("div", { class: "card" }, gauge(f.score, "health score")),
+        el("div", { class: "card" }, gauge(has(f.operational_score) ? f.operational_score : f.score, "operational health"),
+          has(f.risk) ? el("div", { class: "risk-line " + f.risk }, "eviction risk ", el("b", {}, f.risk)) : null),
         el("div", { class: "grid g3" },
           kpi(f.rank ? f.rank + " / " + f.candidates : f.registered ? "immune" : "-", "place in line",
             f.rank === 1 ? "critical" : f.rank && f.rank <= 3 ? "warn" : ""),
@@ -631,7 +637,10 @@ async function replay() {
     el("p", { class: "mono faint small" }, "hotkey " + r.hotkey),
     el("div", { class: "player" }, playBtn, seg, slider),
     el("div", { class: "row" }, el("span", { class: "muted small" }, "Jump to:"), jump(marks.problem, "First problem"),
-      jump(marks.warning, "First warning"), jump(marks.critical, "Critical warning"), jump(marks.gone, "Deregistration")),
+      ...(marks.warning && marks.critical && marks.warning.i === marks.critical.i
+        ? [jump(marks.warning, "First warning · critical")]
+        : [jump(marks.warning, "First warning"), jump(marks.critical, "Critical warning")]),
+      jump(marks.gone, "Deregistration")),
     el("div", { class: "mt" }, chartWrap), el("div", { class: "mt" }, panel),
     el("p", { class: "small faint mt" }, "This is the demo dataset from the demo-data release" +
       (r.notes.snapshots ? " (" + r.notes.snapshots + " snapshots, blocks " + r.notes.first_block + "–" + r.notes.last_block + ")" : "") +
@@ -643,7 +652,7 @@ function resultCard(r, marks, again) {
   const s = r.summary || {};
   const lead = s.warning_lead_hours;
   const reached = [
-    marks.problem ? "Problem found: " + fmt.code(marks.problem.a.code) + ", " + fmt.n(s.first_problem_lead_hours) + " h before the end" : null,
+    marks.problem ? "Problem found: " + fmt.code(marks.problem.a.code) + ", " + fmt.hours(s.first_problem_lead_hours) + " before the end" : null,
     marks.warning ? "Eviction risk identified at " + fmt.time(marks.warning.a.at) : null,
     marks.critical ? "Critical warning sent at " + fmt.time(marks.critical.a.at) : null,
     marks.gone ? "Deregistration confirmed at " + fmt.time(marks.gone.f.at) : null,
@@ -676,7 +685,7 @@ function hookChart(s, tip, frames, onPick) {
     const k = indexAt(ev), f = frames[k], box = s.getBoundingClientRect(), wrapBox = s.parentElement.getBoundingClientRect();
     put(tip, el("div", { class: "faint" }, fmt.time(f.at)),
       el("div", {}, "place ", el("b", {}, f.rank ? f.rank + "/" + f.candidates : f.registered ? "immune" : "gone")),
-      el("div", {}, "health ", el("b", {}, f.registered ? f.score : "-"), " · ETA ", el("b", {}, has(f.eta_hours) ? fmt.hours(f.eta_hours) : "-")));
+      el("div", {}, "risk ", el("b", {}, f.registered && has(f.risk) ? f.risk : "-"), " · ETA ", el("b", {}, has(f.eta_hours) ? fmt.hours(f.eta_hours) : "-")));
     tip.hidden = false;
     const left = ev.clientX - wrapBox.left + 14;
     tip.style.left = Math.min(left, wrapBox.width - 170) + "px";

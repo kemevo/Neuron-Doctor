@@ -241,3 +241,6 @@ pre { background: var(--surface-2); border: 1px solid var(--line); padding: 14px
 .action, .action.critical, .action.warn, .action.ok { color: var(--fg); }
 .action p { margin: 6px 0 0; color: var(--muted); }
 svg.chart text.lbl { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.risk-line { margin-top: 8px; font-size: 14px; color: var(--muted); text-align: center; }
+.risk-line b { text-transform: uppercase; font-family: var(--mono); }
+.risk-line.critical b { color: var(--bad); } .risk-line.warn b, .risk-line.watch b { color: var(--warn); }

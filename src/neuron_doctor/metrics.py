@@ -38,6 +38,10 @@ class MetricsExporter:
             return Gauge(f"neuron_doctor_{name}", doc, labels, registry=self.registry)
 
         self.health = g("health_score", "Heuristic health score 0-100", hk)
+        self.operational = g("operational_health",
+                             "Health of the neuron itself 0-100, eviction line left out", hk)
+        self.risk_level = g("eviction_risk_level",
+                            "Eviction risk: 0 none/immune/low, 1 watch, 2 warn, 3 critical", hk)
         self.findings = g("findings", "Number of findings by severity", [*hk, "severity"])
         self.rank = g("eviction_rank", "Place in the eviction line (1 = next); -1 if immune", hk)
         self.immunity = g("immunity_blocks_left", "Blocks of immunity left", hk)
@@ -113,6 +117,9 @@ class MetricsExporter:
                 report = check(snap, t.hotkey, role=t.role, order=order, rate=rate,
                                history=history[-2:])
                 self.health.labels(*labels).set(report.score)
+                self.operational.labels(*labels).set(report.operational_score)
+                self.risk_level.labels(*labels).set(
+                    {"watch": 1, "warn": 2, "critical": 3}.get(report.eviction_risk["level"], 0))
                 for f in report.findings:
                     self.finding.labels(netuid, t.name, f.code, f.severity, f.title).set(1)
                 if report.findings:

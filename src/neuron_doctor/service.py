@@ -99,46 +99,16 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
 EARNING_CAUSES = {"VALIDATORS_NOT_WEIGHTING", "AXON_NOT_SERVED", "OUTPERFORMED",
                   "VALIDATOR_NOT_SETTING_WEIGHTS", "WEIGHTS_OFF_CONSENSUS"}
 
-# Findings about the eviction line, not about how the neuron runs.
-LINE_CODES = {"EVICTION_RISK", "IMMUNITY_ENDING"}
 
 
 def operational_score(h) -> int:
-    """Health of the neuron itself: the score without eviction-line findings.
-
-    A miner can run correctly and still be next in line, because the line is
-    decided by emission relative to everyone else. The overall ``score`` mixes
-    both; this one leaves the line out so the two can be shown apart.
-    """
-    from .health import SCORE_PENALTY
-
-    return max(0, 100 - sum(SCORE_PENALTY[f.severity] for f in h.findings
-                            if f.code not in LINE_CODES))
+    """See ``HealthReport.operational_score``."""
+    return h.operational_score
 
 
 def eviction_risk(h) -> dict[str, Any]:
-    """Where the neuron stands in the eviction line, as one level.
-
-    critical / warn: an eviction warning is open with that severity;
-    watch: in the first tenth of the line without a warning;
-    low: further back; immune: still protected; none: not registered.
-    """
-    m = h.metrics or {}
-    f = next((f for f in h.findings if f.code == "EVICTION_RISK"), None)
-    rank, cands = m.get("eviction_rank"), m.get("eviction_candidates")
-    if h.uid is None:
-        level = "none"
-    elif f is not None:
-        level = f.severity if f.severity in ("critical", "warn") else "watch"
-    elif not rank:
-        level = "immune"
-    elif cands and rank <= max(3, cands // 10):
-        level = "watch"
-    else:
-        level = "low"
-    return {"level": level, "rank": rank, "candidates": cands,
-            "eta_hours": m.get("eviction_eta_hours"),
-            "reason": f.title if f is not None else None}
+    """See ``HealthReport.eviction_risk``."""
+    return h.eviction_risk
 
 
 def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
@@ -355,6 +325,8 @@ def incident_frames(snapshots, hotkey: str, notes: dict | None = None) -> dict[s
             "at": snap.collected_at,
             "registered": me is not None,
             "score": report.score,
+            "operational_score": report.operational_score,
+            "risk": report.eviction_risk["level"],
             "rank": m.get("eviction_rank"),
             "candidates": m.get("eviction_candidates"),
             "eta_hours": m.get("eviction_eta_hours"),
@@ -373,13 +345,16 @@ def incident_frames(snapshots, hotkey: str, notes: dict | None = None) -> dict[s
     summary = {}
     if gone:
         last = max((f for f in frames if f["registered"]), key=lambda f: f["block"])
+        # Kept in seconds; hours are for display only and not rounded early, so
+        # the minutes shown match the timestamps shown.
         if first_warning:
-            summary["warning_lead_hours"] = [
-                round((last["at"] - first_warning["at"]) / 3600, 1),
-                round((gone["at"] - first_warning["at"]) / 3600, 1)]
+            secs = [round(f["at"] - first_warning["at"]) for f in (last, gone)]
+            summary["warning_lead_seconds"] = secs
+            summary["warning_lead_hours"] = [round(x / 3600, 4) for x in secs]
         if first_problem:
+            secs = round(gone["at"] - first_problem["at"])
             summary["first_problem"] = first_problem["code"]
-            summary["first_problem_lead_hours"] = round(
-                (gone["at"] - first_problem["at"]) / 3600, 1)
+            summary["first_problem_lead_seconds"] = secs
+            summary["first_problem_lead_hours"] = round(secs / 3600, 4)
     return {"netuid": snaps[0].netuid if snaps else None, "hotkey": hotkey,
             "notes": notes or {}, "frames": frames, "alerts": alerts, "summary": summary}

@@ -46,7 +46,9 @@ def deregistrations(snapshots: Iterable[SubnetSnapshot]) -> list[Deregistration]
             before = {n.uid: n for n in prev.neurons}
             for n in snap.neurons:
                 old = before.get(n.uid)
-                if old is not None and old.hotkey != n.hotkey:
+                # A new hotkey on the UID, or the same hotkey registered on it again.
+                if old is not None and (old.hotkey != n.hotkey
+                                        or old.block_at_registration != n.block_at_registration):
                     out.append(Deregistration(n.uid, old.hotkey, prev.block, snap.block, n.hotkey))
         prev = snap
     return out
@@ -61,31 +63,51 @@ def build_timeline(
     working out the eviction line again when the caller already has it."""
     snaps = sorted(snapshots, key=lambda s: s.block)
     events: list[Event] = []
-    seen = False
-    immunity_end_reported = False
-    in_drop = False
-    in_danger = False
+    life: int | None = None  # block_at_registration of the registration being followed
+    lives = 0
+    last_snap: SubnetSnapshot | None = None
+
+    def new_life() -> None:
+        # Each registration is its own life: nothing carries over from the last one.
+        nonlocal immunity_end_reported, in_drop, in_danger, had_weights, had_axon, incentives
+        immunity_end_reported = in_drop = in_danger = False
+        had_weights = had_axon = None
+        incentives = []
+
+    immunity_end_reported = in_drop = in_danger = False
     had_weights: bool | None = None
     had_axon: bool | None = None
     incentives: list[float] = []
-    last_snap: SubnetSnapshot | None = None
 
     for snap in snaps:
         n = snap.by_hotkey(hotkey)
+        was_here = last_snap is not None and last_snap.by_hotkey(hotkey) is not None
         if n is None:
-            if seen and last_snap is not None and last_snap.by_hotkey(hotkey) is not None:
+            if life is not None and was_here:
                 events.append(
                     Event(snap.block, snap.collected_at, "deregistered",
                           {"last_seen_block": last_snap.block})
                 )
+            in_danger = False
             last_snap = snap
             continue
-        if not seen:
-            seen = True
+        if n.block_at_registration != life:
+            if life is not None and was_here:
+                # Evicted and registered again between two snapshots: it was gone
+                # by the time it registered again.
+                gone = max(last_snap.block + 1, min(snap.block, n.block_at_registration))
+                events.append(
+                    Event(gone, snap.collected_at - (snap.block - gone) * 12.0, "deregistered",
+                          {"last_seen_block": last_snap.block, "registered_again": True})
+                )
+            lives += 1
+            life = n.block_at_registration
+            new_life()
             events.append(
                 Event(n.block_at_registration, snap.collected_at
                       - (snap.block - n.block_at_registration) * 12.0,
-                      "registered", {"uid": n.uid, "first_snapshot": snap.block})
+                      "registered" if lives == 1 else "registered_again",
+                      {"uid": n.uid, "first_snapshot": snap.block})
             )
         end = n.block_at_registration + snap.immunity_period
         if not immunity_end_reported and snap.block >= end:

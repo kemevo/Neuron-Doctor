@@ -205,20 +205,18 @@ def create_app(
         a = static_json(accuracy_path, "accuracy report")
         cols = ["netuid", "snapshots", "first_block", "last_block", "deregistrations_observed",
                 "deregistrations_evaluated", "warned_before_deregistration", "recall",
-                "warning_precision", "median_lead_hours", "median_lead_hours_upper",
-                "unnecessary_per_hotkey_week", "excluded"]
+                "eviction_warnings_judged", "unnecessary_warnings", "warning_precision",
+                "eviction_incidents_judged", "unnecessary_incidents", "incident_precision",
+                "median_lead_hours", "median_lead_hours_upper", "unnecessary_per_hotkey_week",
+                "same_hotkey_reregistrations", "recall_matched_by_hotkey", "excluded"]
         rows = [",".join(cols)]
         for s in a.get("subnets", []):
             blocks = s.get("blocks") or [None, None]
             excluded = ";".join(f"{k}={v}" for k, v in
                                 (s.get("deregistrations_excluded") or {}).items())
-            vals = [s.get("netuid"), s.get("snapshots"), blocks[0], blocks[1],
-                    s.get("deregistrations_observed"), s.get("deregistrations_evaluated"),
-                    s.get("warned_before_deregistration"), s.get("recall"),
-                    s.get("warning_precision"), s.get("median_lead_hours"),
-                    s.get("median_lead_hours_upper"), s.get("unnecessary_per_hotkey_week"),
-                    excluded]
-            rows.append(",".join("" if v is None else str(v) for v in vals))
+            row = {**s, "first_block": blocks[0], "last_block": blocks[1], "excluded": excluded,
+                   "recall_matched_by_hotkey": (s.get("matched_by_hotkey") or {}).get("recall")}
+            rows.append(",".join("" if row.get(c) is None else str(row.get(c)) for c in cols))
         return PlainTextResponse("\n".join(rows) + "\n", media_type="text/csv",
                                  headers={"Content-Disposition":
                                           'attachment; filename="neuron-doctor-accuracy.csv"'})

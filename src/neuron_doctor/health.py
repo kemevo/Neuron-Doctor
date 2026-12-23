@@ -28,6 +28,8 @@ STALE_WEIGHTS_FRACTION = 0.5  # warn at half the activity cutoff
 VTRUST_GAP = 0.2  # warn when VTrust is this far below the validator median
 
 SCORE_PENALTY = {CRITICAL: 40, WARN: 15, INFO: 0}
+# Findings about the eviction line rather than the neuron itself.
+LINE_CODES = frozenset({"EVICTION_RISK", "IMMUNITY_ENDING"})
 
 
 @dataclass
@@ -53,6 +55,42 @@ class HealthReport:
     def score(self) -> int:
         """Heuristic 0-100: 100 minus 40 per critical and 15 per warning finding."""
         return max(0, 100 - sum(SCORE_PENALTY[f.severity] for f in self.findings))
+
+    @property
+    def operational_score(self) -> int:
+        """Health of the neuron itself: ``score`` without the eviction-line findings.
+
+        A miner can run correctly and still be next in line, because the line
+        is decided by emission relative to everyone else, so the two are shown
+        apart everywhere: operational health here, the line in ``eviction_risk``.
+        """
+        return max(0, 100 - sum(SCORE_PENALTY[f.severity] for f in self.findings
+                                if f.code not in LINE_CODES))
+
+    @property
+    def eviction_risk(self) -> dict[str, Any]:
+        """Where the neuron stands in the eviction line, as one level.
+
+        critical / warn: an eviction warning is open with that severity;
+        watch: in the first tenth of the line without a warning;
+        low: further back; immune: still protected; none: not registered.
+        """
+        m = self.metrics or {}
+        f = next((f for f in self.findings if f.code == "EVICTION_RISK"), None)
+        rank, cands = m.get("eviction_rank"), m.get("eviction_candidates")
+        if self.uid is None:
+            level = "none"
+        elif f is not None:
+            level = f.severity if f.severity in (CRITICAL, WARN) else "watch"
+        elif not rank:
+            level = "immune"
+        elif cands and rank <= max(3, cands // 10):
+            level = "watch"
+        else:
+            level = "low"
+        return {"level": level, "rank": rank, "candidates": cands,
+                "eta_hours": m.get("eviction_eta_hours"),
+                "reason": f.title if f is not None else None}
 
     @property
     def worst(self) -> str:
