@@ -11,11 +11,15 @@ import statistics
 
 from .config import WatchTarget
 from .health import check
-from .risk import eviction_order, registrations_per_day
+from .models import BLOCK_SECONDS
+from .rca import diagnose
+from .risk import eviction_order, immunity_left, registrations_per_day
 from .store import Store
 
 HISTORY_BLOCKS = 3 * 7200
 RAO = 1e9
+LINE_LENGTH = 10  # neurons listed in the "next to be evicted" table per subnet
+IMMUNITY_SOON_BLOCKS = 7200
 
 
 class MetricsExporter:
@@ -48,9 +52,29 @@ class MetricsExporter:
         self.max_uids = g("subnet_max_uids", "UID capacity", sn)
         self.block = g("last_snapshot_block", "Block of the newest snapshot", sn)
         self.age = g("last_snapshot_timestamp", "Unix time of the newest snapshot", sn)
+        self.line = g(
+            "eviction_line",
+            "Next neurons to be evicted on each subnet (value = place in line)",
+            ["netuid", "place", "uid", "hotkey", "emission_alpha", "registered_days_ago"],
+        )
+        self.immunity_soon = g(
+            "immunity_ending",
+            "Neurons whose immunity ends within a day (value = blocks left)",
+            ["netuid", "uid", "hotkey", "hours_left"],
+        )
+        self.finding = g(
+            "finding", "Active finding for a watched hotkey (value = 1)",
+            ["netuid", "label", "code", "severity", "title"],
+        )
+        self.cause = g(
+            "cause", "Likely root cause for a watched hotkey (value = pieces of evidence)",
+            ["netuid", "label", "cause", "confidence", "fix"],
+        )
         self.cycles = Counter("neuron_doctor_updates", "Metric refreshes", registry=self.registry)
 
     def update(self) -> None:
+        for gauge in (self.line, self.immunity_soon, self.finding, self.cause):
+            gauge.clear()
         for netuid in self.netuids:
             snap = self.store.latest(netuid)
             if snap is None:
@@ -67,11 +91,34 @@ class MetricsExporter:
             self.max_uids.labels(netuid).set(snap.max_uids)
             self.block.labels(netuid).set(snap.block)
             self.age.labels(netuid).set(snap.collected_at)
+            if snap.is_full:
+                for place, n in enumerate(order[:LINE_LENGTH], start=1):
+                    days = (snap.block - n.block_at_registration) * BLOCK_SECONDS / 86400
+                    self.line.labels(
+                        netuid, f"{place:02d}", n.uid, _short(n.hotkey),
+                        f"{n.emission_rao / RAO:.4f}", f"{days:.1f}",
+                    ).set(place)
+            soon = sorted(
+                (n for n in snap.neurons if 0 < immunity_left(n, snap) <= IMMUNITY_SOON_BLOCKS),
+                key=lambda n: immunity_left(n, snap),
+            )
+            for n in soon[:LINE_LENGTH]:
+                left = immunity_left(n, snap)
+                self.immunity_soon.labels(
+                    netuid, n.uid, _short(n.hotkey), f"{left * BLOCK_SECONDS / 3600:.1f}"
+                ).set(left)
             for t in (t for t in self.targets if t.netuid == netuid):
                 labels = (netuid, t.hotkey, t.name)
                 report = check(snap, t.hotkey, role=t.role, order=order, rate=rate,
                                history=history[-2:])
                 self.health.labels(*labels).set(report.score)
+                for f in report.findings:
+                    self.finding.labels(netuid, t.name, f.code, f.severity, f.title).set(1)
+                if report.findings:
+                    for c in diagnose(snap, t.hotkey, history, role=t.role).causes:
+                        self.cause.labels(netuid, t.name, c.title, c.confidence, c.fix).set(
+                            len(c.evidence)
+                        )
                 for sev in ("critical", "warn", "info"):
                     self.findings.labels(*labels, sev).set(
                         sum(1 for f in report.findings if f.severity == sev)
@@ -99,3 +146,7 @@ class MetricsExporter:
         from prometheus_client import start_http_server  # noqa: PLC0415
 
         start_http_server(port, addr=addr, registry=self.registry)
+
+
+def _short(hotkey: str) -> str:
+    return f"{hotkey[:6]}…{hotkey[-4:]}" if len(hotkey) > 12 else hotkey

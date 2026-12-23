@@ -340,6 +340,29 @@ def telegram_setup(
         console.print("test message sent" if ok else "[red]test message failed[/red]")
 
 
+@app.command("suggest-watch")
+def suggest_watch(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
+    out: Path = typer.Option(None, help="Write the YAML here instead of printing it."),
+) -> None:
+    """Suggest watch targets (at-risk miner, mid miner, top validator) per subnet."""
+    from .suggest import suggest_targets, to_yaml
+
+    targets = []
+    with Store(db) as store:
+        for n in netuid or store.netuids():
+            snap = store.latest(n)
+            if snap is not None:
+                targets += suggest_targets(snap)
+    text = to_yaml(targets)
+    if out:
+        out.write_text(text, encoding="utf-8")
+        console.print(f"wrote {len(targets)} targets to {out}")
+    else:
+        console.print(text, markup=False, highlight=False)
+
+
 @app.command("export-openmetrics")
 def export_openmetrics(
     out: Path = typer.Option(..., help="File to write (OpenMetrics text)."),

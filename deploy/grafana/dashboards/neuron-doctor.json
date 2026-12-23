@@ -2,16 +2,17 @@
   "uid": "neuron-doctor",
   "title": "Neuron Doctor",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
-  "time": {
-    "from": "now-7d",
-    "to": "now"
-  },
-  "refresh": "5m",
   "tags": [
     "bittensor"
   ],
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "description": "Evidence-based diagnostics for Bittensor miners and validators.",
   "templating": {
     "list": [
       {
@@ -24,7 +25,7 @@
         },
         "query": {
           "query": "label_values(neuron_doctor_last_snapshot_block, netuid)",
-          "refId": "q"
+          "refId": "q1"
         },
         "definition": "label_values(neuron_doctor_last_snapshot_block, netuid)",
         "includeAll": true,
@@ -33,24 +34,76 @@
           "text": "All",
           "value": "$__all"
         },
-        "refresh": 2
+        "refresh": 2,
+        "sort": 3
+      },
+      {
+        "name": "label",
+        "label": "Hotkey",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(neuron_doctor_health_score{netuid=~\"$netuid\"}, label)",
+          "refId": "q2"
+        },
+        "definition": "label_values(neuron_doctor_health_score{netuid=~\"$netuid\"}, label)",
+        "includeAll": true,
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "allValue": ".*"
       }
     ]
   },
   "panels": [
     {
       "id": 1,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "## 🩺 Neuron Doctor\nWhy is a Bittensor miner or validator not earning, and how close is it to deregistration? Every finding cites the on-chain evidence it rests on. Read-only: public chain data, no keys."
+      }
+    },
+    {
+      "id": 2,
+      "type": "row",
+      "title": "Overview",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 3,
       "type": "stat",
-      "title": "Health score",
+      "title": "Monitored subnets",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
-        "w": 12,
-        "h": 5
+        "y": 4,
+        "w": 4,
+        "h": 4
       },
       "targets": [
         {
@@ -59,14 +112,587 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\"}[30m]))",
+          "expr": "count(max by (netuid) (last_over_time(neuron_doctor_subnet_uids{netuid=~\"$netuid\"}[30m])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Registered neurons",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(max by (netuid) (last_over_time(neuron_doctor_subnet_uids{netuid=~\"$netuid\"}[30m])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Watched hotkeys",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count(max by (label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\"}[30m]))) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Critical findings now",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(neuron_doctor_finding{netuid=~\"$netuid\", severity=\"critical\"}) or vector(0)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Registrations per day (all shown subnets)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(max by (netuid) (last_over_time(neuron_doctor_subnet_registrations_per_day{netuid=~\"$netuid\"}[30m])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Minutes since last snapshot",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 4,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(time() - max(neuron_doctor_last_snapshot_timestamp{netuid=~\"$netuid\"})) / 60",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Risk on the subnet",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Next to be evicted (lowest emission, not immune)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "neuron_doctor_eviction_line{netuid=~\"$netuid\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "nothing to show"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Place",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "indexByName": {
+              "netuid": 0,
+              "place": 1,
+              "uid": 2,
+              "hotkey": 3,
+              "emission_alpha": 4,
+              "registered_days_ago": 5
+            },
+            "renameByName": {
+              "netuid": "Subnet",
+              "place": "Place",
+              "uid": "UID",
+              "hotkey": "Hotkey",
+              "emission_alpha": "Emission (α/epoch)",
+              "registered_days_ago": "Registered (days ago)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Immunity ends within a day",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "neuron_doctor_immunity_ending{netuid=~\"$netuid\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "nothing to show"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Hours left",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "indexByName": {
+              "netuid": 0,
+              "uid": 1,
+              "hotkey": 2,
+              "hours_left": 3
+            },
+            "renameByName": {
+              "netuid": "Subnet",
+              "uid": "UID",
+              "hotkey": "Hotkey",
+              "hours_left": "Hours left"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Registrations per day (eviction pressure)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (netuid) (last_over_time(neuron_doctor_subnet_registrations_per_day{netuid=~\"$netuid\"}[30m]))",
+          "legendFormat": "subnet {{netuid}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Median miner incentive",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (netuid) (last_over_time(neuron_doctor_subnet_miner_median_incentive{netuid=~\"$netuid\"}[30m]))",
+          "legendFormat": "subnet {{netuid}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "Neuron inspector (pick hotkeys with the Hotkey menu)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Health score",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0,
-          "max": 100,
+          "unit": "none",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -99,22 +725,23 @@
           ]
         },
         "colorMode": "value",
-        "graphMode": "area"
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
-      "id": 2,
+      "id": 16,
       "type": "stat",
-      "title": "Eviction rank (1 = next out, -1 = immune)",
+      "title": "Eviction rank (1 = next out)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 12,
-        "h": 5
+        "x": 6,
+        "y": 27,
+        "w": 6,
+        "h": 4
       },
       "targets": [
         {
@@ -123,12 +750,13 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\"}[30m]))",
+          "expr": "max by (label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
+          "unit": "none",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -175,64 +803,337 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "value"
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
-      "id": 3,
-      "type": "timeseries",
-      "title": "Health score over time",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 5,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\"}[30m]))",
-          "legendFormat": "{{label}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "max": 100,
-          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "type": "timeseries",
-      "title": "Eviction rank over time",
+      "id": 17,
+      "type": "stat",
+      "title": "Immunity left (hours)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 27,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (label) (last_over_time(neuron_doctor_immunity_blocks_left{netuid=~\"$netuid\", label=~\"$label\"}[30m])) * 12 / 3600",
+          "legendFormat": "{{label}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "no watched hotkeys yet",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Validators weighting (miners)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 27,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (label) (last_over_time(neuron_doctor_validators_weighting{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
+          "legendFormat": "{{label}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "no watched hotkeys yet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Findings with evidence",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "neuron_doctor_finding{netuid=~\"$netuid\", label=~\"$label\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no findings"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "indexByName": {
+              "label": 0,
+              "severity": 1,
+              "code": 2,
+              "title": 3,
+              "netuid": 4
+            },
+            "renameByName": {
+              "label": "Hotkey",
+              "severity": "Severity",
+              "code": "Code",
+              "title": "Finding",
+              "netuid": "Subnet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "table",
+      "title": "Likely causes and what to do",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 31,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "neuron_doctor_cause{netuid=~\"$netuid\", label=~\"$label\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no causes to report"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            },
+            "indexByName": {
+              "label": 0,
+              "cause": 1,
+              "confidence": 2,
+              "fix": 3,
+              "netuid": 4
+            },
+            "renameByName": {
+              "label": "Hotkey",
+              "cause": "Likely cause",
+              "confidence": "Confidence",
+              "fix": "What to do",
+              "netuid": "Subnet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "row",
+      "title": "Incident timeline",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 22,
+      "type": "state-timeline",
+      "title": "Health over time",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (label) (last_over_time(neuron_doctor_health_score{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
+          "legendFormat": "{{label}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)",
+          "min": 0,
+          "max": 100,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 85
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Eviction rank over time (lower = closer to eviction)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -243,7 +1144,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\"}[30m])) > 0",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_eviction_rank{netuid=~\"$netuid\", label=~\"$label\"}[30m])) > 0",
           "legendFormat": "{{label}}"
         }
       ],
@@ -265,7 +1166,7 @@
       }
     },
     {
-      "id": 5,
+      "id": 24,
       "type": "timeseries",
       "title": "Incentive vs subnet median",
       "datasource": {
@@ -273,8 +1174,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 13,
+        "x": 12,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -285,7 +1186,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_incentive{netuid=~\"$netuid\"}[30m]))",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_incentive{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         },
         {
@@ -315,7 +1216,7 @@
       }
     },
     {
-      "id": 6,
+      "id": 25,
       "type": "timeseries",
       "title": "Validators weighting the miner",
       "datasource": {
@@ -323,8 +1224,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 13,
+        "x": 0,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -335,7 +1236,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_validators_weighting{netuid=~\"$netuid\"}[30m]))",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_validators_weighting{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -357,7 +1258,7 @@
       }
     },
     {
-      "id": 7,
+      "id": 26,
       "type": "timeseries",
       "title": "Emission (alpha per epoch)",
       "datasource": {
@@ -365,8 +1266,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 21,
+        "x": 12,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -377,7 +1278,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_emission_alpha{netuid=~\"$netuid\"}[30m]))",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_emission_alpha{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -399,7 +1300,7 @@
       }
     },
     {
-      "id": 8,
+      "id": 27,
       "type": "timeseries",
       "title": "Validator: blocks since last weights",
       "datasource": {
@@ -407,8 +1308,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 21,
+        "x": 0,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -419,7 +1320,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_blocks_since_weights{netuid=~\"$netuid\"}[30m]))",
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_blocks_since_weights{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
           "legendFormat": "{{label}}"
         }
       ],
@@ -441,57 +1342,16 @@
       }
     },
     {
-      "id": 9,
+      "id": 28,
       "type": "timeseries",
-      "title": "Registrations per day (eviction pressure)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 29,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (netuid) (last_over_time(neuron_doctor_subnet_registrations_per_day{netuid=~\"$netuid\"}[30m]))",
-          "legendFormat": "subnet {{netuid}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "Data freshness (minutes since last snapshot)",
+      "title": "Validator trust (VTrust)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 29,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -502,13 +1362,16 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(time() - max by (netuid) (neuron_doctor_last_snapshot_timestamp{netuid=~\"$netuid\"})) / 60",
-          "legendFormat": "subnet {{netuid}}"
+          "expr": "max by (netuid, hotkey, label) (last_over_time(neuron_doctor_vtrust{netuid=~\"$netuid\", label=~\"$label\"}[30m]))",
+          "legendFormat": "{{label}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "m"
+          "unit": "none",
+          "noValue": "no watched hotkeys yet (add them under watch: in config.yaml)",
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },
@@ -522,6 +1385,5 @@
         }
       }
     }
-  ],
-  "description": "Neuron Doctor: why a Bittensor miner or validator is not earning, and how close it is to deregistration. History before 23 Dec 2026 00:30 UTC was imported from recorded snapshots."
+  ]
 }
