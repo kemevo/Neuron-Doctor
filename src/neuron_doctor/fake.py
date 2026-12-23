@@ -37,6 +37,7 @@ class _Slot:
     last_update: int = 0
     dark_from: int | None = None  # miner stops answering from this block
     stale_from: int | None = None  # validator stops setting weights from this block
+    dropped_by: dict[int, int] = field(default_factory=dict)  # validator uid -> from block
 
 
 @dataclass
@@ -92,6 +93,11 @@ class SimulatedSubnet:
     def make_stale(self, uid: int, at_block: int) -> str:
         self._slots[uid].stale_from = at_block
         return self._slots[uid].hotkey
+
+    def drop_weight(self, validator_uid: int, miner_uid: int, at_block: int) -> str:
+        """From ``at_block`` one validator stops weighting one miner (others go on)."""
+        self._slots[miner_uid].dropped_by[validator_uid] = at_block
+        return self._slots[miner_uid].hotkey
 
     def set_quality(self, uid: int, quality: float) -> None:
         self._slots[uid].quality = quality
@@ -187,6 +193,18 @@ class SimulatedSubnet:
                     ),
                 )
             neurons.append(rec)
+        weights: dict[int, dict[int, float]] = {}
+        for v in validators:
+            if v.stale_from is not None and block >= v.stale_from:
+                continue
+            row = {
+                m.uid: incent[m.uid] for m in self._slots
+                if not m.validator and incent[m.uid] > 0
+                and not (v.uid in m.dropped_by and block >= m.dropped_by[v.uid])
+            }
+            total = sum(row.values())
+            if total > 0:
+                weights[v.uid] = {m: w / total for m, w in row.items()}
         return SubnetSnapshot(
             netuid=self.netuid,
             block=block,
@@ -202,6 +220,7 @@ class SimulatedSubnet:
             source="fixture",
             hyperparams={"immunity_period": self.immunity_period, "tempo": self.tempo},
             neurons=neurons,
+            weights=weights,
         )
 
 

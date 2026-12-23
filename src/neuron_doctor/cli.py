@@ -573,5 +573,43 @@ def audit_evictions(
     console.print_json(json.dumps(out))
 
 
+@app.command("xray")
+def xray_cmd(
+    netuid: int = typer.Argument(...),
+    hotkey: str = typer.Argument(...),
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to use."),
+    block: int = typer.Option(None, help="As of this block (default: latest)."),
+    window_hours: float = typer.Option(24.0, help="Compare with this much history before."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """Validator X-Ray: which validators weight this miner, and which stopped."""
+    from dataclasses import asdict
+
+    from .xray import xray
+
+    with Store(db) as store:
+        x = xray(store, netuid, hotkey, block, window_blocks=int(window_hours * 300))
+    if as_json:
+        out = asdict(x)
+        out["headline"] = x.headline()
+        console.print_json(json.dumps(out))
+        return
+    console.print(f"[bold]{x.headline()}[/bold]")
+    if x.baseline_blocks:
+        console.print(f"before = blocks {x.baseline_blocks[0]}-{x.baseline_blocks[1]}, "
+                      f"now = block {x.block}")
+    for v in x.validators:
+        color = {"stopped": "red", "reduced": "yellow"}.get(v.status, "green")
+        console.print(
+            f"[{color}]{v.status:8}[/{color}] uid {v.uid!s:>4} {v.hotkey[:12]}  "
+            f"{v.weight_before:.4f} -> {v.weight_now:.4f}  "
+            f"{v.share_of_previous_weight:5.1%} of earlier support"
+            + (f"  ({v.reason})" if v.reason else "")
+        )
+    if x.commit_reveal:
+        console.print("note: this subnet uses commit-reveal, so on-chain weights lag the "
+                      "validators' current scores.")
+
+
 def main() -> None:  # pragma: no cover
     app()

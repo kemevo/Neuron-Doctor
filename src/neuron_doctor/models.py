@@ -64,6 +64,9 @@ class SubnetSnapshot:
     source: str = "live"  # live | backfill | fixture
     hyperparams: dict[str, Any] = field(default_factory=dict)
     neurons: list[NeuronRecord] = field(default_factory=list)
+    # Weights set by permitted validators, {validator_uid: {miner_uid: fraction}}.
+    # Stored in their own table; None when not read (or loaded) with the snapshot.
+    weights: dict[int, dict[int, float]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def is_full(self) -> bool:
@@ -84,4 +87,5 @@ class SubnetSnapshot:
     def meta_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data.pop("neurons")
+        data.pop("weights", None)
         return data

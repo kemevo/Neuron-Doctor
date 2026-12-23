@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS neurons (
 );
 CREATE INDEX IF NOT EXISTS idx_neurons_hotkey ON neurons(hotkey);
 CREATE INDEX IF NOT EXISTS idx_snapshots_netuid_block ON snapshots(netuid, block);
+CREATE TABLE IF NOT EXISTS weights (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+    validator_uid INTEGER NOT NULL,
+    validator_hotkey TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (snapshot_id, validator_uid)
+);
 CREATE TABLE IF NOT EXISTS collector_runs (
     id INTEGER PRIMARY KEY,
     netuid INTEGER NOT NULL,
@@ -163,7 +170,43 @@ class Store:
                 f"VALUES (?, {_NEURON_PLACEHOLDERS})",
                 rows,
             )
+            if snap.weights:
+                hotkeys = {n.uid: n.hotkey for n in snap.neurons}
+                conn.executemany(
+                    "INSERT INTO weights(snapshot_id, validator_uid, validator_hotkey, data) "
+                    "VALUES (?, ?, ?, ?)",
+                    [
+                        (snapshot_id, v, hotkeys.get(v, ""), pack_weights(row))
+                        for v, row in sorted(snap.weights.items())
+                    ],
+                )
         return True
+
+    def load_weights(self, netuid: int, block: int) -> dict[str, tuple[int, dict[int, float]]]:
+        """Weights at one snapshot: ``{validator_hotkey: (validator_uid, {miner_uid: w})}``.
+
+        Empty when the snapshot was saved without weights.
+        """
+        rows = self._conn.execute(
+            "SELECT w.validator_uid, w.validator_hotkey, w.data FROM weights w "
+            "JOIN snapshots s ON s.id = w.snapshot_id WHERE s.netuid = ? AND s.block = ?",
+            (netuid, block),
+        )
+        return {r[1]: (r[0], unpack_weights(r[2])) for r in rows}
+
+    def weight_blocks(self, netuid: int, start: int | None = None, end: int | None = None
+                      ) -> list[int]:
+        """Blocks of the snapshots that have weights stored."""
+        sql = ("SELECT DISTINCT s.block FROM snapshots s JOIN weights w ON w.snapshot_id = s.id "
+               "WHERE s.netuid = ?")
+        args: list = [netuid]
+        if start is not None:
+            sql += " AND s.block >= ?"
+            args.append(start)
+        if end is not None:
+            sql += " AND s.block <= ?"
+            args.append(end)
+        return [r[0] for r in self._conn.execute(sql + " ORDER BY s.block", args)]
 
     def record_run(
         self, netuid: int, started_at: float, ok: bool, block: int | None, error: str | None
@@ -309,6 +352,23 @@ class Store:
         snap = SubnetSnapshot(**meta)
         snap.neurons = neurons
         return snap
+
+
+def pack_weights(row: dict[int, float]) -> bytes:
+    """Compact form of one validator's weights: zlib of (uid, weight as u16) pairs."""
+    import struct
+    import zlib
+
+    pairs = sorted((int(m), min(65535, max(0, round(w * 65535)))) for m, w in row.items())
+    return zlib.compress(b"".join(struct.pack("<HH", m, w) for m, w in pairs if w > 0))
+
+
+def unpack_weights(blob: bytes) -> dict[int, float]:
+    import struct
+    import zlib
+
+    raw = zlib.decompress(blob)
+    return {m: w / 65535 for m, w in struct.iter_unpack("<HH", raw)}
 
 
 def _to_sql(value):

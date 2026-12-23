@@ -253,4 +253,9 @@ def build_snapshot(
         source=source,
         hyperparams=hyper,
         neurons=neurons,
+        weights={
+            int(v): {int(m): float(w) for m, w in row.items() if w > 0}
+            for v, row in weights.items()
+            if v in permits and row
+        } if weights else None,
     )
