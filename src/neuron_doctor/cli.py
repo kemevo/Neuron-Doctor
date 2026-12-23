@@ -669,5 +669,18 @@ def survival_cmd(
         console.print(f"[dim]assumes: {a}[/dim]")
 
 
+@app.command("mcp")
+def mcp_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to answer from."),
+) -> None:
+    """Run the read-only MCP server (stdio) for AI agents."""
+    from .mcp_server import main
+
+    if not db.exists():
+        console.print(f"[red]no database at {db}[/red]")
+        raise typer.Exit(2)
+    main(str(db))
+
+
 def main() -> None:  # pragma: no cover
     app()

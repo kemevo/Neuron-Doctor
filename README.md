@@ -26,6 +26,9 @@ Telegram before a deregistration, not after.
 | Replay mode over recorded data, with false-alarm measurement | ✅ |
 | Telegram alerts (state changes, daily report) | ✅ |
 | Prometheus `/metrics` and a Grafana dashboard | ✅ |
+| Validator X-Ray: which validators stopped weighting a miner | ✅ |
+| Survival simulator: place in line under other emissions | ✅ |
+| Read-only MCP server and agent skill | ✅ ([docs/mcp.md](docs/mcp.md)) |
 
 ## Measured on real chain data
 
@@ -94,6 +97,9 @@ neuron-doctor timeline 13 <hotkey>   # what happened to it, in order
 neuron-doctor replay                 # re-run the engine and score its warnings
 neuron-doctor rank-subnets           # subnets with the most registrations (evictions)
 neuron-doctor suggest-watch 13       # pick example hotkeys to watch on a subnet
+neuron-doctor xray 13 <hotkey>       # which validators weight it, which stopped
+neuron-doctor survival 13 <hotkey>   # place in line if its emission changed
+neuron-doctor audit-evictions        # check recorded evictions against the model
 ```
 
 No network? `neuron-doctor simulate` writes a reproducible synthetic database.
