@@ -34,13 +34,21 @@ deregistration that happened: was a warning sent before it, how early, and how
 many warnings fired for hotkeys that were not evicted within 48 hours.
 Fourteen days of mainnet data (December 2026), 2-hour warning rule:
 
-| Subnet | Evictions | Warned before | Median lead | Unneeded warnings per hotkey-week |
-| --- | ---: | ---: | ---: | ---: |
-| 13 | 737 | 83% | 1.7 h | 0.71 |
-| 32 | 802 | 97% | 1.3 h | 0.47 |
-| 61 | 726 | 98% | 1.0 h | 0.11 |
-| 101 | 647 | 86% | 1.7 h | 0.35 |
-| 102 | 865 | 90% | 1.3 h | 0.00 |
+| Subnet | Observed | Scored | Warned before (recall) | Median lead | Unneeded warnings per hotkey-week |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 13 | 862 | 751 | 84% | 1.3–1.7 h | 0.70 |
+| 32 | 878 | 816 | 97% | 1.0–1.3 h | 0.46 |
+| 61 | 862 | 732 | 98% | 0.7–1.0 h | 0.11 |
+| 101 | 885 | 656 | 86% | 1.3–1.7 h | 0.35 |
+| 102 | 877 | 877 | 90% | 1.0–1.3 h | 0.00 |
+| **All** | **4,364** | **3,832** | **91%** | | |
+
+**Scored** leaves out 532 deregistrations that no warning could have
+preceded by the rule the tool applies: 528 were still immune by its reckoning
+when last seen, 4 were seen in only one snapshot. Recall is measured on the
+scored ones. **Lead** is a range because snapshots are 20 minutes apart: from
+the first warning to the last snapshot that still had the hotkey, and to the
+first one without it.
 
 Targets were at least 80% warned and under one unneeded warning per hotkey per
 week. How the numbers are computed, and how other thresholds compare, is in
@@ -138,13 +146,23 @@ each with its evidence and a confidence:
 | Re-registered | its registration block changed |
 | Lowest emission while not immune | the next registrations evict it |
 
-## Compared with explorers
+## Compared with Taostats
 
-Explorers such as Taostats show the numbers: incentive, emission, validator
-performance and VTrust. Neuron Doctor starts from the same public data and adds
-what an operator acts on: the place in the eviction line and the time left,
-the likely cause with its evidence, a timeline of what changed, and a warning
-before the deregistration.
+[Taostats Pro Mining](https://taostats.io/docs/understanding-taostats/taostats-pro/taostats-pro-mining)
+already tracks a coldkey's miners across subnets, shows a "danger zone" of
+miners close to deregistration, immune counts, deregistered hotkeys and
+earnings. Its documentation (read 23 December 2026) does not describe alerts,
+a time estimate, or why a miner is at risk. Neuron Doctor's part:
+
+| | Taostats Pro Mining | Neuron Doctor |
+| --- | --- | --- |
+| Miners near deregistration | yes (danger zone) | yes, with place in line |
+| Immunity | yes | yes, blocks left |
+| Time left before eviction | not documented | estimate from the registration rate |
+| Why earnings dropped, with evidence | not documented | root-cause analysis |
+| Alert before deregistration | not documented | Telegram |
+| Accuracy measured on past evictions | not documented | replay, published above |
+| Open source, self-hosted, no account | no | yes |
 
 ## Development
 

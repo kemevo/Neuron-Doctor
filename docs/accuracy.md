@@ -14,10 +14,14 @@ mainnet data.
    health checks and alert engine that run live, watching every hotkey on the
    subnet.
 3. A **deregistration** is a UID whose hotkey changed between two snapshots.
-4. **Warned before** counts deregistrations that had an open eviction warning
-   within the 48 hours before. **Lead** is the time from the first such
-   warning to the snapshot where the hotkey was gone.
-5. An eviction warning is **unneeded** when its hotkey was still registered 48
+4. A deregistration is **scored** when the hotkey was seen in at least two
+   snapshots and was past its immunity when last seen. The others are counted
+   and reported as excluded, with the reason.
+5. **Warned before** (recall) counts scored deregistrations that had an open
+   eviction warning within the 48 hours before. **Lead** runs from the first
+   such warning to when the hotkey went, which lies between the last snapshot
+   that had it and the first without it, so it is reported as that range.
+6. An eviction warning is **unneeded** when its hotkey was still registered 48
    hours later. They are reported per hotkey-week so subnets of any size compare.
 
 Warnings that fire while the hotkey is immune, and subnets that are not full,
@@ -25,7 +29,8 @@ are handled by the same rules as live: neither can lead to an eviction warning.
 
 ## Choosing the threshold
 
-Subnets 13 and 32, 14 days each (737 and 802 deregistrations):
+Subnets 13 and 32, 14 days each (737 and 802 scored deregistrations; lead
+measured to the first snapshot without the hotkey):
 
 | Warn when expected within | Critical within | Warned before | Median lead | Unneeded per hotkey-week |
 | --- | --- | --- | --- | --- |
@@ -47,6 +52,13 @@ neuron-doctor replay --netuid 13 --warn-hours 2 --critical-hours 1
 ```
 
 ## Known limits
+
+- 528 of 4,364 observed deregistrations (12%) were of hotkeys still immune
+  by the tool's reckoning when last seen, mostly on subnets 101 and 61. They
+  are excluded from recall because the rule as implemented cannot warn about
+  them. Either the chain evicts immune neurons more often than the documented
+  all-immune case, or immunity is counted differently on those subnets; this
+  is being investigated.
 
 - The time estimate uses the last three days' registration rate; when
   registrations slow down, a neuron lasts longer than estimated.
