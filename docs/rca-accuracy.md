@@ -50,9 +50,9 @@ The baseline is a guess that always names the most common reference cause.
 
 The reference needs every validator's weights at the drop and a day before it.
 The collector has stored them with each snapshot since block 9,786,067
-(23 December 2026, about 13:00 UTC); the 15 days recorded before that hold
+(23 December 2026, about 14:45 UTC); the 15 days recorded before that hold
 emissions but no weights, so they cannot be used (and the diagnosis itself
 could not name validator causes there either). The first events can be scored
-from 25 December, a first result is planned for 26 December and a full week
+from the evening of 24 December, a first result is planned for 26 December and a full week
 on 31 December. Until then the accuracy page leaves this section out rather
 than show a number from a few hours of data.
