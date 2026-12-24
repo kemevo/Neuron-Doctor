@@ -106,6 +106,7 @@ def test_tour_auto_play(open_page, vp):
     m = re.search(r"took (\d+) s, of which (\d+) s waiting", text)
     total, waited = int(m.group(1)), int(m.group(2))
     TIMINGS[f"auto play {vp} dark"] = f"{total} s, {waited} s waiting for data"
+    finding("info", f"auto play {vp} dark", f"took {total} s, {waited} s of it waiting for data")
     errs = probe.flush("auto play")
     assert 70 <= total <= 120, text
     assert not errs, errs

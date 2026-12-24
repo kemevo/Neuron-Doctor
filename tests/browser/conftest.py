@@ -57,8 +57,23 @@ def cases():
     return out
 
 
+def _log(name: str, row: dict) -> None:
+    """Also written as it happens, so a run that is cut short keeps what it found."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    with open(OUT / name, "a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
 def finding(severity: str, where: str, what: str) -> None:
-    FINDINGS.append({"severity": severity, "where": where, "what": what})
+    row = {"severity": severity, "where": where, "what": what}
+    FINDINGS.append(row)
+    _log("findings.jsonl", row)
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" or report.outcome != "passed":
+        _log("results.jsonl", {"test": report.nodeid, "when": report.when,
+                               "outcome": report.outcome, "seconds": round(report.duration, 1)})
 
 
 def throttle() -> None:
@@ -161,7 +176,14 @@ def pw():
 @pytest.fixture(scope="session")
 def browsers(pw):
     opened = {}
-    yield lambda name: opened.setdefault(name, getattr(pw, name).launch())
+
+    def get(name):
+        # One browser per engine for the whole run; each test gets its own context.
+        if name not in opened:
+            opened[name] = getattr(pw, name).launch()
+        return opened[name]
+
+    yield get
     for b in opened.values():
         b.close()
 

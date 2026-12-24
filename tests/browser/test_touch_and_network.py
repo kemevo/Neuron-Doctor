@@ -45,5 +45,6 @@ def test_slow_connection(open_page):
     wait_js(page, "() => document.querySelector('.tour-hl')", 90000)
     ready = page.evaluate("performance.now()") / 1000
     TIMINGS["slow connection: step 1 ready"] = f"{ready:.1f} s after page start"
+    finding("info", "slow connection", f"tour step 1 ready {ready:.1f} s after page start")
     settle(page, 60000)
     assert not probe.flush("slow connection")
