@@ -725,6 +725,31 @@ def export_replay(
     console.print(f"wrote {len(data['frames'])} frames and {len(data['alerts'])} alerts to {out}")
 
 
+@app.command("strategies")
+def strategies_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
+    out: Path = typer.Option(..., help="JSON file for the results."),
+) -> None:
+    """Shadow comparison of eviction-warning strategies on recorded data (sends nothing)."""
+    import datetime as _dt
+
+    from . import strategies as st
+
+    results = []
+    with Store(db, read_only=True) as store:
+        for n in netuid or store.netuids():
+            rec = st.record(store.iter_snapshots(n))
+            results.append(st.compare(rec))
+            a = results[-1]["strategies"]["A"]
+            console.print(f"netuid {n}: {rec.snapshots} snapshots, {a['evaluated']} evictions")
+    data = {"generated_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "engine_commit": __import__("os").environ.get("NEURON_DOCTOR_COMMIT"),
+            "method": st.__doc__, "totals": st.totals(results), "subnets": results}
+    out.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    console.print(f"wrote {out}")
+
+
 @app.command("web")
 def web_cmd(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data (read-only)."),
