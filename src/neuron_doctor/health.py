@@ -260,16 +260,19 @@ def check(
         med = _median(incentives)
         metrics["miner_median_incentive"] = med
         age = snap.block - n.block_at_registration if n.block_at_registration else None
-        if n.incentive == 0 and med > 0 and age is not None and 0 <= age < NEW_MINER_GRACE_BLOCKS:
-            minutes = round(age * BLOCK_SECONDS / 60)
+        # Within the grace period after registering, zero or low incentive and no
+        # validator weights are expected: they become info notes, which never alert.
+        new_miner = age is not None and 0 <= age < NEW_MINER_GRACE_BLOCKS
+        minutes = round(age * BLOCK_SECONDS / 60) if new_miner else None
+        grace = {"blocks_since_registration": age, "grace_blocks": NEW_MINER_GRACE_BLOCKS}
+        if n.incentive == 0 and med > 0 and new_miner:
             findings.append(
                 Finding(
                     "NEW_MINER_NO_INCENTIVE_YET",
                     INFO,
                     f"Registered {minutes} min ago: no incentive yet, which is normal at first",
                     {"block": snap.block, "incentive": 0.0, "miner_median": round(med, 6),
-                     "blocks_since_registration": age,
-                     "grace_blocks": NEW_MINER_GRACE_BLOCKS},
+                     **grace},
                     "A new miner earns nothing until validators include it in their weights, "
                     "which usually takes one or two weight-setting rounds. If it still earns "
                     "nothing 2.5 hours after registering, check that it is running, reachable "
@@ -285,6 +288,20 @@ def check(
                     {"block": snap.block, "incentive": 0.0, "miner_median": round(med, 6)},
                     "Validators are scoring this miner at zero. Check that it is running, "
                     "reachable and on the subnet's current code version.",
+                )
+            )
+        elif med > 0 and n.incentive < LOW_INCENTIVE_RATIO * med and new_miner:
+            findings.append(
+                Finding(
+                    "NEW_MINER_LOW_INCENTIVE_YET",
+                    INFO,
+                    f"Registered {minutes} min ago: incentive still low, which is normal at first",
+                    {"block": snap.block, "incentive": round(n.incentive, 6),
+                     "miner_median": round(med, 6), "ratio": round(n.incentive / med, 3),
+                     "threshold_ratio": LOW_INCENTIVE_RATIO, **grace},
+                    "A new miner's incentive builds up as validators score it over a few "
+                    "weight-setting rounds. If it is still far below the median 2.5 hours "
+                    "after registering, compare its output with the subnet's top miners.",
                 )
             )
         elif med > 0 and n.incentive < LOW_INCENTIVE_RATIO * med:
@@ -305,7 +322,22 @@ def check(
                 )
             )
         weighted_peers = sum(1 for m in miners if (m.w_in_count or 0) > 0)
-        if n.w_in_count == 0 and weighted_peers > 0:
+        if n.w_in_count == 0 and weighted_peers > 0 and new_miner:
+            findings.append(
+                Finding(
+                    "NEW_MINER_NO_WEIGHTS_YET",
+                    INFO,
+                    f"Registered {minutes} min ago: no validator weights yet, "
+                    "which is normal at first",
+                    {"block": snap.block, "validators_weighting": 0,
+                     "miners_with_weights": weighted_peers,
+                     "permitted_validators": len(validators), **grace},
+                    "Validators add a new miner to their weights at their next weight-setting "
+                    "round. If none weights it 2.5 hours after registering, check the axon port "
+                    "from outside and the miner's logs for rejected requests.",
+                )
+            )
+        elif n.w_in_count == 0 and weighted_peers > 0:
             findings.append(
                 Finding(
                     "NO_VALIDATOR_WEIGHTS",

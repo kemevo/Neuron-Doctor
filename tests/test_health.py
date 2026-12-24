@@ -142,3 +142,36 @@ def test_zero_incentive_after_the_grace_period_is_critical_again():
     assert "NEW_MINER_NO_INCENTIVE_YET" not in codes(report)
     zero = next(f for f in report.findings if f.code == "ZERO_INCENTIVE")
     assert zero.severity == CRITICAL
+
+
+def _fresh(age_blocks, incentive_share, weights):
+    """A top miner made to look newly registered, with incentive as a share of the
+    median and its validator weight count set."""
+    sim = SimulatedSubnet(seed=11)
+    sim.set_quality(20, 5.0)
+    sim.advance(1000)
+    snap = sim.snapshot()
+    miners = sorted(m.incentive for m in snap.neurons if not m.validator_permit)
+    med = miners[len(miners) // 2]
+    n = snap.by_hotkey(sim.hotkey_of(20))
+    n.incentive = med * incentive_share
+    n.w_in_count = weights
+    n.block_at_registration = snap.block - age_blocks
+    return snap, n.hotkey
+
+
+def test_new_miner_low_incentive_and_no_weights_are_notes_then_alerts():
+    from neuron_doctor.health import INFO, NEW_MINER_GRACE_BLOCKS, WARN
+
+    snap, hk = _fresh(300, 0.05, 0)
+    found = {f.code: f for f in check(snap, hk, role="miner").findings}
+    assert "LOW_INCENTIVE" not in found and "NO_VALIDATOR_WEIGHTS" not in found
+    assert found["NEW_MINER_LOW_INCENTIVE_YET"].severity == INFO
+    assert found["NEW_MINER_NO_WEIGHTS_YET"].severity == INFO
+    assert "60 min" in found["NEW_MINER_NO_WEIGHTS_YET"].title
+
+    snap, hk = _fresh(NEW_MINER_GRACE_BLOCKS + 1, 0.05, 0)
+    found = {f.code: f for f in check(snap, hk, role="miner").findings}
+    assert found["LOW_INCENTIVE"].severity == WARN
+    assert found["NO_VALIDATOR_WEIGHTS"].severity == CRITICAL
+    assert not any(c.startswith("NEW_MINER_") for c in found)
