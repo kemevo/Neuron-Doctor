@@ -115,6 +115,19 @@ def create_app(
             s = local.store = Store(db_path, read_only=True)
         return s
 
+    subnet_list: list = [0.0, None]
+
+    def subnets_now() -> list[dict]:
+        """The subnet list (with each subnet's data age), at most 30 s old.
+
+        Snapshots arrive every 20 minutes; this keeps /api/health and
+        /api/subnets from re-reading every subnet on each request (about 45 ms of
+        a half-CPU container, with spikes under load)."""
+        if subnet_list[1] is None or time.time() - subnet_list[0] > 30:
+            subnet_list[1] = service.subnets(store())
+            subnet_list[0] = time.time()
+        return subnet_list[1]
+
     def hotkey_ok(hotkey: str) -> str:
         if not SS58.match(hotkey):
             raise HTTPException(422, "not an SS58 hotkey address")
@@ -166,7 +179,7 @@ def create_app(
         ``api`` is about this service answering; ``data`` is about the collector:
         operational (every subnet fresh), delayed, degraded (some subnet stale),
         offline (every subnet stale) or unknown (no data)."""
-        subs = service.subnets(store())
+        subs = subnets_now()
         data = service.overall_status(subs)
         count = {k: sum(1 for s in subs if s["status"] == k) for k in ("fresh", "delayed", "stale")}
         return {"api": "ok", "api_version": API_VERSION, "data": data,
@@ -187,7 +200,7 @@ def create_app(
         """
         measured = _measured_netuids()
         return [{**s, "accuracy_measured": s["netuid"] in measured}
-                for s in service.subnets(store())]
+                for s in subnets_now()]
 
     def _measured_netuids() -> set[int]:
         try:
