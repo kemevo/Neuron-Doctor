@@ -820,13 +820,15 @@ function rankLines(s) {
   const rows = s.scenarios.filter((x) => !x.rate_change_pct && x.rank);
   if (!rows.length) return null;
   const n = Math.max(...rows.map((x) => x.candidates || 1), 2);
-  const W = 560, L = 118, R = 54, rowH = 30, T = 22, H = T + rows.length * rowH + 8;
+  // A narrower drawing on phones keeps the labels at a readable size when it is scaled down.
+  const narrow = window.innerWidth < 600;
+  const W = narrow ? 380 : 560, L = narrow ? 96 : 118, R = narrow ? 36 : 54, rowH = 30, T = 22, H = T + rows.length * rowH + 8;
   const x = (r) => L + (Math.log(r) / Math.log(n)) * (W - L - R);
   const g = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img",
     "aria-label": "Place in the eviction line for each emission scenario" });
   append(g, svg("rect", { x: L, y: T - 6, width: x(3.5) - L, height: rows.length * rowH + 4, fill: "var(--warn)", "fill-opacity": 0.12 }));
   append(g, svg("text", { x: L + 4, y: T - 10, class: "tick" }, "warning zone"),
-    svg("text", { x: W - R, y: T - 10, "text-anchor": "end", class: "tick" }, "place " + n + " (safest)"));
+    svg("text", { x: W - R, y: T - 10, "text-anchor": "end", class: "tick" }, "place " + n + (narrow ? "" : " (safest)")));
   rows.forEach((r, k) => {
     const y = T + k * rowH + rowH / 2;
     const name = r.emission_change_pct ? "emission " + (r.emission_change_pct > 0 ? "+" : "") + r.emission_change_pct + "%" : "as recorded";
