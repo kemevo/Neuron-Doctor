@@ -314,8 +314,37 @@ def _spread(xs: list[float]) -> dict[str, Any] | None:
             "max": round(xs[-1], 1)}
 
 
-def score(out: str) -> dict[str, Any]:
-    """Match logged warnings with logged evictions, per registration."""
+def eviction_blocks_from(store) -> Any:
+    """A resolver for ``score``: the exact block an eviction happened at, read from
+    the registration block of the neuron that took the uid (None if it cannot tell)."""
+
+    def resolve(netuid: int, uid: int, last_seen: int, gone_by: int) -> int | None:
+        snap = store.load(netuid, gone_by)
+        n = snap.by_uid(uid) if snap is not None else None
+        if n is None or not last_seen < n.block_at_registration <= gone_by:
+            return None
+        return int(n.block_at_registration)
+
+    return resolve
+
+
+def _time_at(block: int, a: tuple[int, float | None], b: tuple[int, float | None]
+             ) -> float | None:
+    (ba, ta), (bb, tb) = a, b
+    if ta is None or tb is None or bb <= ba:
+        return tb
+    return ta + (tb - ta) * (block - ba) / (bb - ba)
+
+
+def score(out: str, eviction_blocks: Any = None) -> dict[str, Any]:
+    """Match logged warnings with logged evictions, per registration.
+
+    A warning counts only if it was written before the eviction happened, so a
+    snapshot processed late (after a restart, say) cannot turn an eviction that had
+    already happened into a warned one. ``eviction_blocks(netuid, uid, last_seen,
+    gone_by)`` gives the exact eviction block; without it the eviction is taken to
+    have happened at the next snapshot, and such evictions are counted apart.
+    """
     out_dir = Path(out)
     manifest = json.loads((out_dir / "manifest.json").read_text())
     recs, intact = read_log(out_dir / "log.jsonl")
@@ -325,6 +354,8 @@ def score(out: str) -> dict[str, Any]:
     leads: list[float] = []
     clock_leads: list[float] = []  # from when the warning was written, not its block
     delays: list[float] = []  # minutes from snapshot to the warning being written
+    after_the_fact = 0  # warnings in the block window but written after the eviction
+    time_unknown = 0  # evictions whose exact block could not be read
     for netuid in sorted({int(k) for k in manifest["start_blocks"]}):
         mine = [r for r in recs if r.get("netuid") == netuid]
         snaps = [r for r in mine if r["type"] == "snapshot"]
@@ -358,8 +389,20 @@ def score(out: str) -> dict[str, Any]:
                 excluded[why] = excluded.get(why, 0) + 1
                 continue
             evaluated += 1
-            before = [b for b in warns.get(life, [])
-                      if r["gone_by_block"] - horizon <= b <= r["last_seen_block"]]
+            exact = (eviction_blocks(netuid, r["uid"], r["last_seen_block"], r["gone_by_block"])
+                     if eviction_blocks else None)
+            if exact is None:
+                time_unknown += 1
+            evicted_at = _time_at(exact if exact is not None else r["gone_by_block"],
+                                  (r["last_seen_block"], taken.get(r["last_seen_block"])),
+                                  (r["gone_by_block"], taken.get(r["gone_by_block"])))
+            in_window = [b for b in warns.get(life, [])
+                         if r["gone_by_block"] - horizon <= b <= r["last_seen_block"]]
+            before = [b for b in in_window
+                      if evicted_at is None or written.get((*life, b)) is None
+                      or written[(*life, b)] < evicted_at]
+            if in_window and not before:
+                after_the_fact += 1
             if before:
                 warned += 1
                 leads.append((r["last_seen_block"] - min(before)) * BLOCK_SECONDS / 3600)
@@ -413,5 +456,9 @@ def score(out: str) -> dict[str, Any]:
                                                if clock_leads else None),
         },
         "writing_delay_minutes": _spread(delays),
+        # Evictions not counted as warned because every warning for them was written
+        # after the eviction had already happened.
+        "warnings_written_after_the_eviction": after_the_fact,
+        "eviction_time_from_next_snapshot": time_unknown,
         "subnets": list(subnets.values()),
     }

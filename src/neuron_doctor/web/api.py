@@ -327,7 +327,9 @@ def create_app(
             return hit[1]
         if not (Path(prospective_path) / "log.jsonl").exists():
             raise HTTPException(404, "the prospective log has no records yet")
-        out = score(prospective_path)
+        from ..prospective import eviction_blocks_from
+
+        out = score(prospective_path, eviction_blocks_from(store()))
         cache["prospective"] = (time.time(), out)
         return out
 

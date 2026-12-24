@@ -950,11 +950,17 @@ def prospective_run(
 def prospective_score(
     out: Path = typer.Option("data/prospective", help="Folder with manifest.json and log.jsonl."),
     write: Path = typer.Option(None, help="Also write the score here (JSON)."),
+    db: Path = typer.Option(None, help="The collector's database, to time each eviction "
+                            "exactly (from the block the next neuron registered at)."),
 ) -> None:
     """Match the logged warnings with the evictions logged after them."""
-    from .prospective import score
+    from .prospective import eviction_blocks_from, score
 
-    result = score(str(out))
+    if db is not None:
+        with Store(db, read_only=True) as store:
+            result = score(str(out), eviction_blocks_from(store))
+    else:
+        result = score(str(out))
     if write is not None:
         write.write_text(json.dumps(result), encoding="utf-8")
     console.print_json(json.dumps(result))

@@ -1,6 +1,7 @@
 """Prospective log: written as snapshots arrive, frozen rules, tamper-evident, scored later."""
 
 import json
+import time
 
 import pytest
 
@@ -10,16 +11,19 @@ from neuron_doctor.replay import replay
 from neuron_doctor.store import Store
 
 
-def _sim():
+def _sim(start_time=None):
     sim = SimulatedSubnet(seed=7, registrations_every=300, immunity_period=1000,
                           decay_blocks=1200)
+    if start_time is not None:
+        sim.start_time = start_time
     sim.make_dark(12, sim.start_block + 3000)
     sim.make_dark(20, sim.start_block + 6000)
     return sim
 
 
 def test_log_scores_like_the_replay_and_survives_a_restart(tmp_path):
-    sim, db, out = _sim(), tmp_path / "db.sqlite", tmp_path / "pro"
+    # Snapshot times in the future: every warning is written before its eviction.
+    sim, db, out = _sim(time.time() + 10**8), tmp_path / "db.sqlite", tmp_path / "pro"
     with Store(db) as store:
         store.save(sim.snapshot())  # the start: everything after it is "unseen"
     rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
@@ -222,5 +226,31 @@ def test_score_measures_how_late_warnings_were_written(tmp_path):
     s = score(str(out))
     d = s["writing_delay_minutes"]
     assert d and d["count"] > 0 and d["median"] > 0
-    # Written late, so measured from the writing the lead is shorter than by blocks.
-    assert s["totals"]["median_lead_hours_from_written"] < s["totals"]["median_lead_hours"]
+    # Every warning was written after its eviction had happened: none of them counts.
+    assert s["totals"]["evaluated"] > 0 and s["totals"]["warned"] == 0
+    assert s["warnings_written_after_the_eviction"] > 0
+    assert s["eviction_time_from_next_snapshot"] == s["totals"]["evaluated"]
+
+
+def test_a_warning_written_after_the_exact_eviction_block_does_not_count(tmp_path):
+    from neuron_doctor.prospective import eviction_blocks_from
+
+    now = time.time()
+    # The snapshots are timed so that the last ones are written about 10 minutes late.
+    sim = _sim(now - 150 * 100 * 12 + 600)
+    db, out = tmp_path / "db.sqlite", tmp_path / "pro"
+    with Store(db) as store:
+        store.save(sim.snapshot())
+    rec = Recorder(str(db), str(out), [sim.netuid], "abc123")
+    rec.start()
+    for _ in range(150):
+        sim.advance(100)
+        with Store(db) as store:
+            store.save(sim.snapshot())
+    rec.poll()
+    with Store(db) as store:
+        exact = score(str(out), eviction_blocks_from(store))
+    assert exact["eviction_time_from_next_snapshot"] == 0
+    loose = score(str(out))
+    # Timing each eviction by its exact block never credits more warnings.
+    assert exact["totals"]["warned"] <= loose["totals"]["warned"]
