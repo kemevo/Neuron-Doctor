@@ -1109,15 +1109,23 @@ async function statusPage() {
 function wrapped(block) { block.classList.add("wrap"); return block; }
 
 async function explorePage() {
-  busy("Picking live examples…");
+  // Draw every card at once and fill in the live examples when they arrive, so
+  // the page never sits blank on a slow connection.
+  const hash = location.hash;
+  renderExplore({}, [], null, true);
   let ex, subs, acc;
   try { [ex, subs, acc] = await Promise.all([api("explore"), api("subnets").catch(() => []), api("accuracy").catch(() => null)]); }
-  catch (e) { fail(e); return; }
+  catch (e) { if (location.hash === hash) fail(e); return; }
+  if (location.hash === hash) renderExplore(ex, subs, acc, false);
+}
+
+function renderExplore(ex, subs, acc, loading) {
   const chk = (p, view, extra) => p ? "#/check/" + p.hotkey + "/" + p.netuid + (view ? "/" + view : "") + (extra ? "/" + extra : "") : null;
   const where = (p, more) => p ? "SN" + p.netuid + (p.name ? " " + p.name : "") + (has(p.uid) ? " · UID " + p.uid : "") + (more ? " · " + more : "") : null;
   const card = (title, q, text, href, example, fallback) => el("div", { class: "card feature" },
     el("b", {}, title), el("i", {}, q), el("span", { class: "muted small" }, text),
-    example ? el("span", { class: "small mono" }, example) : el("span", { class: "small faint" }, fallback || "No live example right now."),
+    example ? el("span", { class: "small mono" }, example)
+      : el("span", { class: "small faint" + (loading ? " skeleton" : "") }, loading ? "Finding a live example…" : fallback || "No live example right now."),
     href ? el("a", { class: "btn small", href }, "Open →") : null);
   const ago = (p) => p && has(p.collected_at) ? "picked from the snapshot of " + fmt.time(p.collected_at) : "";
   const crit = ex.critical || ex.at_risk;
@@ -1154,7 +1162,7 @@ async function explorePage() {
     group("Whole subnet and owner", [
       card("Coldkey portfolio", "How are all my miners doing?", "Every hotkey a coldkey owns on the recorded subnets, most at risk first.",
         ex.coldkey ? "#/portfolio/" + ex.coldkey.coldkey : null, ex.coldkey ? where(ex.coldkey, ex.coldkey.hotkeys_here + " hotkeys") : null),
-      card("Data freshness", "Is the data up to date?", "When each subnet was last read, and any gaps.", "#/status", (subs.length || 0) + " subnets recorded"),
+      card("Data freshness", "Is the data up to date?", "When each subnet was last read, and any gaps.", "#/status", subs.length ? subs.length + " subnets recorded" : null),
       el("div", { class: "card feature" }, el("b", {}, "Subnet pages"), el("i", {}, "Who is next in line on a subnet?"),
         el("span", { class: "muted small" }, "Eviction line, registrations by hour, early and confirmed warnings. Subnets without an accuracy report are marked."),
         el("div", { class: "row" }, subs.map((x) => el("a", { class: "chip", href: "#/subnet/" + x.netuid,
