@@ -90,9 +90,9 @@ class XRay:
         names = len(lost)
         if names == 1:
             return (f"1 validator stopped weighting this miner. "
-                    f"It gave {share:.0%} of its earlier weight.")
+                    f"It gave {share:.0%} of its earlier support (weight × stake).")
         return (f"{names} validators stopped weighting this miner. "
-                f"Together they gave {share:.0%} of its earlier weight.")
+                f"Together they gave {share:.0%} of its earlier support (weight × stake).")
 
 
 def _miner_weight(row: dict[int, float], uid: int | None) -> float:
