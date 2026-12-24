@@ -1,0 +1,153 @@
+{
+ "case": "SN102 UID 68: five validators stopped weighting the miner",
+ "netuid": 102,
+ "miner_uid": 68,
+ "miner_hotkey": "5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3",
+ "pinned_block": 9792372,
+ "baseline_blocks": [
+  9786067,
+  9788118
+ ],
+ "pinned_link": "https://neurondoctor.mmcpro22.xyz/#/check/5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3/102/xray/9792372",
+ "api": "https://neurondoctor.mmcpro22.xyz/api/xray/102/5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3?block=9792372",
+ "headline": "5 validators stopped weighting this miner. Together they gave 100% of its earlier weight.",
+ "concentration_before": {
+  "validators": 5,
+  "top1": 0.4675,
+  "top3": 0.9741,
+  "hhi": 0.3923,
+  "effective": 2.55
+ },
+ "blocks": [
+  {
+   "block": 9786067,
+   "block_hash": "0x65734a5bf334e67000446d010cfa4a783df108622c6a41eb1953ddfa8060c9d6",
+   "recorded_at_utc": "2026-12-23T14:47:42Z",
+   "uid68_hotkey_on_chain": "5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3",
+   "validators": [
+    {
+     "uid": 85,
+     "hotkey": "5E2LP6EnZ54m3wS8s1yPvD5c3xo71kQroBw7aUVK32TKeZ5u",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 0,
+     "hotkey": "5EEinUEy3cfBCUyhbvCcYfWU713QCsDoVXqbbRLKFtEqKkC9",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 91,
+     "hotkey": "5EeYoptjw25SjoG6w2i52Q4fMsTxDZX5nY6TeRDo8819d5nC",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 171,
+     "hotkey": "5G9hfkx9wGB1CLMT9WXkpHSAiYzjZb5o1Boyq4KAdDhjwrc5",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 200,
+     "hotkey": "5DAjvdMgvyBGQ1WHWchdu2gJv8yYVwUy8guY67Ytcp6Rs1o2",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    }
+   ]
+  },
+  {
+   "block": 9788118,
+   "block_hash": "0x2a7abf298bdb037b2bb48dec65fac5591afd61e5541d9ea36835b4913297bf2f",
+   "recorded_at_utc": "2026-12-23T21:38:00Z",
+   "uid68_hotkey_on_chain": "5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3",
+   "validators": [
+    {
+     "uid": 85,
+     "hotkey": "5E2LP6EnZ54m3wS8s1yPvD5c3xo71kQroBw7aUVK32TKeZ5u",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 0,
+     "hotkey": "5EEinUEy3cfBCUyhbvCcYfWU713QCsDoVXqbbRLKFtEqKkC9",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 91,
+     "hotkey": "5EeYoptjw25SjoG6w2i52Q4fMsTxDZX5nY6TeRDo8819d5nC",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 171,
+     "hotkey": "5G9hfkx9wGB1CLMT9WXkpHSAiYzjZb5o1Boyq4KAdDhjwrc5",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 200,
+     "hotkey": "5DAjvdMgvyBGQ1WHWchdu2gJv8yYVwUy8guY67Ytcp6Rs1o2",
+     "weight_share_to_uid68_recorded": 0.25,
+     "weight_share_to_uid68_on_chain": 0.25,
+     "miners_weighted_on_chain": 4
+    }
+   ]
+  },
+  {
+   "block": 9792372,
+   "block_hash": "0xbb3cab71baf159ba5a5419c9e88039a705888b3ec434a54eeb00f4a024dab153",
+   "recorded_at_utc": "2026-12-24T11:48:49Z",
+   "uid68_hotkey_on_chain": "5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3",
+   "validators": [
+    {
+     "uid": 85,
+     "hotkey": "5E2LP6EnZ54m3wS8s1yPvD5c3xo71kQroBw7aUVK32TKeZ5u",
+     "weight_share_to_uid68_recorded": 0.0,
+     "weight_share_to_uid68_on_chain": 0.0,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 0,
+     "hotkey": "5EEinUEy3cfBCUyhbvCcYfWU713QCsDoVXqbbRLKFtEqKkC9",
+     "weight_share_to_uid68_recorded": 0.0,
+     "weight_share_to_uid68_on_chain": 0.0,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 91,
+     "hotkey": "5EeYoptjw25SjoG6w2i52Q4fMsTxDZX5nY6TeRDo8819d5nC",
+     "weight_share_to_uid68_recorded": 0.0,
+     "weight_share_to_uid68_on_chain": 0.0,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 171,
+     "hotkey": "5G9hfkx9wGB1CLMT9WXkpHSAiYzjZb5o1Boyq4KAdDhjwrc5",
+     "weight_share_to_uid68_recorded": 0.0,
+     "weight_share_to_uid68_on_chain": 0.0,
+     "miners_weighted_on_chain": 4
+    },
+    {
+     "uid": 200,
+     "hotkey": "5DAjvdMgvyBGQ1WHWchdu2gJv8yYVwUy8guY67Ytcp6Rs1o2",
+     "weight_share_to_uid68_recorded": 0.0,
+     "weight_share_to_uid68_on_chain": 0.0,
+     "miners_weighted_on_chain": 4
+    }
+   ]
+  }
+ ],
+ "checked": "2026-12-24T13:55Z against the public archive node (bittensor SDK 11.3.17): block hashes, Keys(102, uid) for the miner and each validator, and Weights(102, validator uid). Every recorded value matched the chain."
+}
