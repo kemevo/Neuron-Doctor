@@ -334,3 +334,31 @@ def test_explore_drops_live_examples_that_left_their_subnet(tmp_path):
     assert out["critical"] is None and out["dropped"] == ["critical"]
     assert out["healthy"] is not None
     assert out["evicted"] is not None  # describes the past, stays
+
+
+def test_tour_cases_and_pinned_simulator(client):
+    c, sim, snap = client
+    t = c.get("/api/tour")
+    assert t.status_code == 200 and t.json()["recorded"] is True
+    assert {"evicted", "simulator", "validator_loss"} <= set(t.json()["cases"])
+    assert "max-age=3600" in t.headers["cache-control"]
+    hk = eviction_order(snap)[0].hotkey
+    s = c.get(f"/api/survival/{sim.netuid}/{hk}",
+              params={"block": snap.block - 500, "change": 25}).json()
+    assert s["pinned_block"] <= snap.block - 500
+    assert any(x["emission_change_pct"] == 25 for x in s["scenarios"])
+
+
+def test_tour_targets_exist_in_the_views():
+    """Every element the guided tour highlights is marked in a real view."""
+    import re
+    from pathlib import Path
+
+    js = (Path(__file__).parent.parent / "src/neuron_doctor/web/static/app.js").read_text()
+    wanted = set(re.findall(r"\[data-tour=\"([\w-]+)\"\]", js))
+    marked = set(re.findall(r"\"data-tour\": \"([\w-]+)\"", js))
+    assert wanted == {"verdict", "causes", "xray", "sim", "replay", "acc-replay",
+                      "acc-prospective", "ask"}
+    assert wanted <= marked
+    assert "TOUR_SECONDS = [10, 10, 10, 10, 15, 10, 10]" in js  # 75 seconds of reading
+    assert "localStorage" not in js[js.index("TOUR_SECONDS ="):js.index("function route()")]

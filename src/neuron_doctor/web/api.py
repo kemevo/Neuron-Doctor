@@ -69,6 +69,7 @@ _CACHEABLE_API = {
     "/api/explore": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
     "/api/examples": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
     "/api/replay": "public, max-age=3600, s-maxage=86400",
+    "/api/tour": "public, max-age=3600, s-maxage=86400",
     "/api/accuracy": "public, max-age=60, s-maxage=300",
     "/api/rca-accuracy": "public, max-age=60, s-maxage=300",
 }
@@ -367,12 +368,23 @@ def create_app(
         return answer(service.eviction_line(store(), netuid, min(max(top, 1), 50)))
 
     @app.get("/api/survival/{netuid}/{hotkey}")
-    def survival(netuid: int, hotkey: str, change: float = 0.0) -> dict:
-        """Place in line and time left if emission or the registration rate changed."""
+    def survival(netuid: int, hotkey: str, change: float = 0.0, block: int | None = None) -> dict:
+        """Place in line and time left if emission or the registration rate changed.
+        With ``block``, computed on the snapshot at or before that block."""
         if not -100 < change <= 1000:
             raise HTTPException(422, "change must be between -100 and 1000 percent")
         extra = (change,) if change else ()
-        return answer(service.survival(store(), netuid, hotkey_ok(hotkey), extra))
+        return answer(service.survival(store(), netuid, hotkey_ok(hotkey), extra, block=block))
+
+    @app.get("/api/tour")
+    def tour() -> dict:
+        """The guided tour's fixed, recorded mainnet cases (block, UID, recording time)."""
+        hit = cache.get("tour")
+        if hit and time.time() - hit[0] < 3600:
+            return hit[1]
+        out = service.tour(store())
+        cache["tour"] = (time.time(), out)
+        return out
 
     @app.get("/api/xray/{netuid}/{hotkey}")
     def xray(netuid: int, hotkey: str, block: int | None = None) -> dict:

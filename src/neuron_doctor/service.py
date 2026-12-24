@@ -697,17 +697,50 @@ def explore(store: Store, measured: set[int] | None = None) -> dict[str, Any]:
     return out
 
 
-def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] = ()
-             ) -> dict[str, Any]:
+def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] = (),
+             block: int | None = None) -> dict[str, Any]:
+    """What-if place in line; on the latest snapshot, or pinned to ``block``."""
     from .simulate import DEFAULT_EMISSION_CHANGES
 
-    snap = store.latest(netuid)
+    snap = store.latest(netuid, at_or_before=block) if block else store.latest(netuid)
     if snap is None:
         return {"error": f"no recorded data for subnet {netuid}"}
     rate = store.registrations_per_day(netuid, snap.block)
     emission_changes = tuple(sorted({0.0, *DEFAULT_EMISSION_CHANGES, *changes}))
-    return {"data": _freshness(snap, store),
-            **asdict(simulate(snap, hotkey, rate, emission_changes=emission_changes))}
+    out = {"data": _freshness(store.latest(netuid) or snap, store),
+           **asdict(simulate(snap, hotkey, rate, emission_changes=emission_changes))}
+    if block:
+        out.update({"pinned_block": snap.block, "collected_at": snap.collected_at})
+    return out
+
+
+# The guided tour runs on fixed, recorded mainnet cases, so it tells the same
+# story on every visit. Each case is checked against the store when served.
+TOUR_CASES: list[dict[str, Any]] = [
+    {"key": "evicted", "netuid": 102, "block": 9783418,
+     "hotkey": "5F211ox8pCqPHY8dQnPDneB3jUaiP1L2jEHN9LgHm86XXbvE",
+     "note": "Recorded while it was number 2 in the eviction line; "
+             "it was deregistered about 4 hours later."},
+    {"key": "simulator", "netuid": 32, "block": 9792371,
+     "hotkey": "5GKdBEZqMnLnuU1G4UkjKFMdv4yPoYaHGMKUgwrYGdiCFZF5",
+     "note": "Number 2 in the eviction line at the time; used for a what-if only."},
+    {"key": "validator_loss", "netuid": 102, "block": 9792372,
+     "hotkey": "5FHbcakGVio9X65xgWUYz5rt1q1g6nkniJK56NusaPECXRA3",
+     "note": "Five validators stopped weighting it; checked against the archive node."},
+]
+
+
+def tour(store: Store, extra: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The tour's fixed cases with UID and recording time read from the store."""
+    cases = {}
+    for c in [*TOUR_CASES, *(extra or [])]:
+        snap = store.latest(c["netuid"], at_or_before=c["block"])
+        n = next((n for n in snap.neurons if n.hotkey == c["hotkey"]), None) if snap else None
+        cases[c["key"]] = {**c, "available": n is not None, "uid": n.uid if n else None,
+                           "block": snap.block if snap else c["block"],
+                           "collected_at": snap.collected_at if snap else None,
+                           "subnet_name": snap.name if snap else None}
+    return {"recorded": True, "cases": cases}
 
 
 def validator_xray(store: Store, netuid: int, hotkey: str, window_hours: float = 24.0,

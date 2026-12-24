@@ -34,7 +34,13 @@ function svg(tag, attrs = {}, text) {
   return e;
 }
 
-async function api(path) {
+// While the guided tour runs, answers it fetched ahead are served from here.
+const tourCache = new Map();
+function api(path) {
+  if (T && tourCache.has(path)) return tourCache.get(path);
+  return apiFetch(path);
+}
+async function apiFetch(path) {
   const r = await fetch("/api/" + path, { headers: { Accept: "application/json" } });
   let body = null;
   try { body = await r.json(); } catch (_) { /* not JSON */ }
@@ -158,6 +164,8 @@ async function home() {
         "and what would change that, each answer with the on-chain evidence behind it."),
       el("form", { class: "search", onsubmit: go }, input, el("button", { type: "submit" }, "Run diagnosis →")),
       msg,
+      el("div", { class: "row" }, el("a", { class: "btn", href: "#/tour" }, "▶ Take a 75-second tour"),
+        el("span", { class: "small muted" }, "Seven steps on recorded mainnet data. No hotkey needed.")),
       examples),
     kpis,
     el("h2", {}, "Monitored subnets"),
@@ -405,7 +413,7 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
       el("a", { class: "chip", href: "#/check/" + hotkey + "/" + f.netuid }, "SN" + f.netuid))) : null,
     tabs, body);
   const first = views[tabWanted] ? tabWanted : "diagnosis";
-  show(first, first === "diagnosis" || first === "xray" ? atBlock : null);
+  show(first, ["diagnosis", "xray", "simulator"].includes(first) ? atBlock : null);
 }
 
 // A warn row says whether its warning is still preliminary (one reading) or confirmed.
@@ -442,7 +450,7 @@ async function diagView(netuid, hotkey, block) {
     el("a", { href: "#/check/" + hotkey + "/" + netuid + "/diagnosis" }, "View current status →")) : staleNote(d.data));
   if (r.level === "critical" || r.level === "warn") {
     const early = r.stage === "preliminary";
-    append(wrap, el("div", { class: "verdict " + r.level },
+    append(wrap, el("div", { class: "verdict " + r.level, "data-tour": "verdict" },
       el("b", {}, r.level === "critical" ? "Close to eviction: " : early ? "Early warning, not confirmed yet: " :
         "Eviction warning (confirmed): ", r.reason || ""),
       el("div", { class: "small" }, "Place " + r.rank + " of " + r.candidates + " in the eviction line" +
@@ -478,10 +486,11 @@ async function diagView(netuid, hotkey, block) {
           a.kind === "context" ? "info" : a.severity), el("b", {}, a.title)),
         el("p", { class: "mt0" }, a.text)))));
   }
-  append(wrap, el("h2", {}, "Likely causes, with evidence"));
-  if (!d.causes.length) append(wrap, el("p", { class: "muted" }, "No cause stands out in the recorded data."));
+  const causes = el("div", { class: "stack", "data-tour": "causes" }, el("h2", {}, "Likely causes, with evidence"));
+  append(wrap, causes);
+  if (!d.causes.length) append(causes, el("p", { class: "muted" }, "No cause stands out in the recorded data."));
   for (const c of d.causes) {
-    append(wrap, el("div", { class: "cause " + c.confidence },
+    append(causes, el("div", { class: "cause " + c.confidence },
       el("div", { class: "row spread" }, el("span", { class: "t" }, c.title),
         tag(c.confidence + " confidence", c.confidence === "high" ? "critical" : c.confidence === "medium" ? "warn" : "info")),
       el("p", { class: "muted mt0" }, c.explanation),
@@ -576,7 +585,7 @@ async function xrayView(netuid, hotkey, block) {
   const pinned = block ? el("div", { class: "notice" }, el("b", {}, "Pinned to block " + x.block + (x.collected_at ? " (" + fmt.time(x.collected_at) + ")" : "") + ". "),
     "This is the case as recorded then, so the link keeps showing it. ",
     el("a", { href: "#/check/" + hotkey + "/" + netuid + "/xray" }, "Open the live X-Ray →")) : null;
-  const wrap = el("div", { class: "stack" }, pinned || staleNote(x.data), el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
+  const wrap = el("div", { class: "stack" }, pinned || staleNote(x.data), el("div", { "data-tour": "xray", class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
     x.validators.some((v) => v.status === "reduced") ? "warn" : "ok") }, el("b", {}, x.headline)));
   if (x.baseline_blocks) {
     const ago = (b) => (x.block - b) * 12 / 3600;
@@ -590,7 +599,7 @@ async function xrayView(netuid, hotkey, block) {
   if (x.validators.length) {
     const max = Math.max(1e-9, ...x.validators.map((v) => Math.max(v.weight_before, v.weight_now)));
     const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
-    append(wrap, el("div", { class: "scroll" }, el("table", {},
+    append(wrap, el("div", { class: "scroll", "data-tour": "xray" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
         el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},
@@ -753,19 +762,23 @@ function registrationHeatmap(r) {
 // Width set from JS (CSSOM), because the CSP does not allow inline style attributes.
 function sizeBars(root) { for (const i of root.querySelectorAll("[data-w]")) i.style.width = Math.max(0, Math.min(1, +i.dataset.w)) * 100 + "%"; }
 
-async function simView(netuid, hotkey) {
+async function simView(netuid, hotkey, block) {
   const input = el("input", { type: "number", value: "15", min: "-99", max: "1000", step: "1", class: "num-input", id: "simchg" });
   const out = el("div", {});
   const run = async () => {
     put(out, el("p", { class: "muted skeleton" }, "Simulating…"));
     try {
-      const s = await api("survival/" + netuid + "/" + hotkey + "?change=" + encodeURIComponent(input.value || 0));
-      put(out, staleNote(s.data), simTable(s));
+      const s = await api("survival/" + netuid + "/" + hotkey + "?change=" + encodeURIComponent(input.value || 0) + (block ? "&block=" + block : ""));
+      put(out, block ? el("div", { class: "notice" }, el("b", {}, "Pinned to block " + fmt.int(s.pinned_block) +
+        (s.collected_at ? " (" + fmt.time(s.collected_at) + ")" : "") + ". "), "Every row is computed on that recorded snapshot. ",
+        el("a", { href: "#/check/" + hotkey + "/" + netuid + "/simulator" }, "Simulate on the latest data →")) : staleNote(s.data),
+        simTable(s));
     } catch (e) { put(out, el("p", { class: "err" }, e.message)); }
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
   const wrap = el("div", { class: "stack" },
-    el("p", { class: "muted" }, "Where would this miner stand if its emission changed, or if registrations sped up? Every row is computed on the latest snapshot."),
+    el("p", { class: "muted" }, "Where would this miner stand if its emission changed, or if registrations sped up? " +
+      (block ? "Every row is computed on one recorded snapshot." : "Every row is computed on the latest snapshot.")),
     el("div", { class: "row" }, el("label", { for: "simchg" }, "Try an emission change of"), input, el("span", {}, "%"),
       el("button", { type: "button", onclick: run }, "Simulate")), out);
   run();
@@ -781,7 +794,10 @@ function simTable(s) {
     t.already ? ["already there", ""] :
     t.change_pct === null ? ["needs " + (t.emission_rao <= 1 ? "any emission above zero" : (t.emission_rao / 1e9).toFixed(4) + " α per epoch"), "it earns nothing now"] :
     [(t.change_pct < 0.1 ? "+<0.1%" : "+" + t.change_pct.toFixed(1) + "%") + " emission", (t.emission_rao / 1e9).toFixed(4) + " α per epoch"];
-  return el("div", { class: "stack" },
+  return el("div", { class: "stack", "data-tour": "sim" },
+    el("div", { class: "row" }, tag("hypothetical", "info"), el("span", { class: "small muted" },
+      "What-if scenarios on the same snapshot: the other miners stay as they were. Not a forecast.")),
+    rankLines(s),
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Scenario"), el("th", { class: "num" }, "Place in line"), el("th", { class: "num" }, "Time left"), el("th", {}, "Outlook"))),
       el("tbody", {}, s.scenarios.map((x) => el("tr", {}, el("td", {}, label(x)),
@@ -795,6 +811,30 @@ function simTable(s) {
         el("b", { class: "sm" }, a), b ? el("span", {}, b) : null);
     })),
     el("p", { class: "small faint" }, s.assumptions.join(" ") + " A simulation is a conditional estimate, not a promise."));
+}
+
+// Place in line for each emission scenario, on a log scale: left = next to go.
+function rankLines(s) {
+  const rows = s.scenarios.filter((x) => !x.rate_change_pct && x.rank);
+  if (!rows.length) return null;
+  const n = Math.max(...rows.map((x) => x.candidates || 1), 2);
+  const W = 560, L = 118, R = 54, rowH = 30, T = 22, H = T + rows.length * rowH + 8;
+  const x = (r) => L + (Math.log(r) / Math.log(n)) * (W - L - R);
+  const g = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img",
+    "aria-label": "Place in the eviction line for each emission scenario" });
+  append(g, svg("rect", { x: L, y: T - 6, width: x(3.5) - L, height: rows.length * rowH + 4, fill: "var(--warn)", "fill-opacity": 0.12 }));
+  append(g, svg("text", { x: L + 4, y: T - 10, class: "tick" }, "warning zone"),
+    svg("text", { x: W - R, y: T - 10, "text-anchor": "end", class: "tick" }, "place " + n + " (safest)"));
+  rows.forEach((r, k) => {
+    const y = T + k * rowH + rowH / 2;
+    const name = r.emission_change_pct ? "emission " + (r.emission_change_pct > 0 ? "+" : "") + r.emission_change_pct + "%" : "as recorded";
+    append(g, svg("text", { x: L - 10, y: y + 4, "text-anchor": "end", class: "tick" }, name),
+      svg("line", { x1: L, x2: W - R, y1: y, y2: y, stroke: "var(--line)" }),
+      svg("circle", { cx: x(r.rank), cy: y, r: 6, fill: r.rank <= 3 ? "var(--bad)" : "var(--accent-2)" }),
+      svg("text", { x: x(r.rank) + (x(r.rank) > W - R - 40 ? -10 : 10), y: y + 4, class: "tick",
+        "text-anchor": x(r.rank) > W - R - 40 ? "end" : "start" }, String(r.rank)));
+  });
+  return el("div", { class: "card" }, el("div", { class: "eyebrow" }, "Place in line by scenario"), g);
 }
 
 async function timelineView(netuid, hotkey) {
@@ -880,7 +920,7 @@ function rankChart(r, at, opts = {}) {
   return s;
 }
 
-async function replay() {
+async function replay(opts = {}) {
   busy("Loading the recorded incident…");
   let r;
   try { r = await api("replay"); } catch (e) { fail(e); return; }
@@ -966,6 +1006,7 @@ async function replay() {
     el("p", { class: "small faint mt" }, "This is the demo dataset from the demo-data release" +
       (r.notes.snapshots ? " (" + r.notes.snapshots + " snapshots, blocks " + r.notes.first_block + "–" + r.notes.last_block + ")" : "") +
       ". Download it or rebuild it from public chain data with the demo-dataset workflow, and run it locally with neuron-doctor demo."));
+  if (opts.at === "end" && marks.gone) slider.value = marks.gone.i;
   draw();
 }
 
@@ -979,7 +1020,7 @@ function resultCard(r, marks, again) {
     marks.gone ? "Deregistration confirmed at " + fmt.time(marks.gone.f.at) : null,
   ].filter(Boolean);
   const est = marks.warning ? r.frames[marks.warning.i] : null;
-  return el("div", { class: "result" },
+  return el("div", { class: "result", "data-tour": "replay" },
     el("div", { class: "row" }, tag("miner deregistered", "critical")),
     lead ? el("div", { class: "big mt" }, fmt.hours(lead[0]) + " – " + fmt.hours(lead[1])) : null,
     lead ? el("p", { class: "muted" }, "of advance warning. The range is there because snapshots are 20 minutes apart: the miner was last seen " +
@@ -1140,6 +1181,8 @@ function renderExplore(ex, subs, acc, loading) {
     el("h1", { class: "page" }, "Explore Neuron Doctor"),
     el("p", { class: "lead" }, "Every feature, each with a real example picked from the latest snapshots. Each card opens the real view. " +
       "Examples change as the chain moves."),
+    el("div", { class: "row" }, el("a", { class: "btn", href: "#/tour" }, "▶ Take a 75-second tour"),
+      el("span", { class: "small muted" }, "Prefer a guided path? The tour uses fixed, recorded cases.")),
     group("Is my miner in trouble?", [
       card("Diagnosis", "Where does it stand, and what should I do?", "Health, place in the eviction line, time left, likely causes with on-chain evidence.",
         crit ? chk(crit) : loading ? null : "#/replay", crit ? where(crit, crit.rank ? "place " + crit.rank + " of " + crit.candidates : "") : null,
@@ -1217,11 +1260,11 @@ function prospectiveBlock(p) {
   const t = p.totals || {};
   const gaps = (p.subnets || []).reduce((n, s) => n + (s.gaps || []).length, 0);
   const commit = (p.engine_commit || "").slice(0, 7);
-  return [el("h2", {}, "Prospective test: frozen rules, new blocks only"),
+  return [el("h2", { "data-tour": "acc-prospective" }, "Prospective test: frozen rules, new blocks only"),
     el("p", { class: "muted" }, "Since " + (p.started_at || "").replace("T", " ").replace("Z", " UTC") + ", the rules as of commit " + commit +
       " follow every miner on each new snapshot and log each eviction warning the moment it is made, before anyone knows how it ends. " +
       "Nothing is recomputed afterwards, and no notification is sent. A warning counts as right or wrong only once its 48 hours have passed."),
-    el("div", { class: "grid g4" },
+    el("div", { class: "grid g4", "data-tour": "acc-prospective" },
       kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " eligible evictions warned so far" +
         (t.evaluated < 30 ? " (too few to judge yet)" : ""), t.evaluated >= 30 ? "ok" : ""),
       kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
@@ -1284,7 +1327,8 @@ async function accuracy() {
     el("h1", { class: "page" }, "How accurate is it?"),
     el("p", { class: "lead" }, "Replay feeds recorded mainnet snapshots through the same checks and alert engine that run live, then " +
       "checks every deregistration that actually happened. No result is hand-picked: every subnet recorded is in the table."),
-    el("div", { class: "grid g4" },
+    el("h2", { "data-tour": "acc-replay" }, "Replay of recorded history"),
+    el("div", { class: "grid g4", "data-tour": "acc-replay" },
       kpi(fmt.pct(a.totals.recall), "recall: " + fmt.int(a.totals.warned) + " of " + fmt.int(a.totals.scored) + " eligible evictions warned in advance", "ok"),
       kpi(fmt.pct(precision) + (has(incidentPrecision) ? " / " + fmt.pct(incidentPrecision) : ""),
         "precision per alert" + (has(incidentPrecision) ? " / per incident" : "") + ": warnings followed by a real eviction within 48 h"),
@@ -1334,6 +1378,14 @@ function integrations() {
     el("div", { class: "eyebrow" }, "Developer tools"),
     el("h1", { class: "page" }, "Use it your way"),
     el("p", { class: "lead" }, "The web page, the command line, Telegram, Grafana and AI agents all use the same diagnosis engine and the same recorded data."),
+    el("section", { "data-tour": "ask" },
+      el("h2", {}, "Ask this site from a terminal or an AI agent"),
+      el("p", { class: "muted" }, "Nothing to install but uv, and no recorded data needed: both read this site's public, read-only API."),
+      el("div", { class: "grid g2" },
+        el("div", { class: "card" }, el("b", {}, "Command line"),
+          wrapped(copyBlock("uvx --from git+" + REPO + " neuron-doctor ask YOUR_HOTKEY"))),
+        el("div", { class: "card" }, el("b", {}, "AI agents (MCP)"),
+          wrapped(copyBlock('{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [\n  "--from", "neuron-doctor[mcp] @ git+' + REPO + '",\n  "neuron-doctor", "mcp"]}}}'))))),
     el("h2", {}, "1 · Try it locally in two minutes"),
     el("p", { class: "muted" }, "A fresh install has no recorded data yet. The demo dataset is the real subnet 102 eviction replayed on this site, " +
       "rebuilt from public chain data by a GitHub workflow, so the numbers you get locally match the site."),
@@ -1399,12 +1451,235 @@ async function apiRef() {
 }
 
 // ---------------------------------------------------------------- router
+// ---------------------------------------------------------------- guided tour
+// Seven steps through the real views, on fixed recorded mainnet cases (/api/tour),
+// so the story is the same on every visit. Auto play waits for each step's data
+// before its clock starts. Nothing here writes anything: no watchlist, baseline
+// or alert setting is touched.
+const TOUR_SECONDS = [10, 10, 10, 10, 15, 10, 10];
+let T = null;
+
+function tourSteps(c) {
+  const ev = c.evicted, sim = c.simulator, vl = c.validator_loss;
+  const where = (x) => x ? "SN" + x.netuid + (x.subnet_name ? " " + x.subnet_name : "") + " · UID " + x.uid + " · block " + fmt.int(x.block) +
+    " · recorded " + fmt.time(x.collected_at) : "";
+  const q = (x, view) => "check/" + x.hotkey + "/" + x.netuid + "/" + view + "/" + x.block;
+  return [
+    { title: "Is this miner about to be evicted?",
+      text: "The diagnosis shows where the miner stood in the eviction line and the time left estimated from the recent registration rate.",
+      who: where(ev), same: "A real miner at one recorded block.", sel: '[data-tour="verdict"]',
+      go: () => check(ev.hotkey, ev.netuid, "diagnosis", ev.block),
+      fetch: ["find/" + ev.hotkey, "subnets", "diagnosis/" + ev.netuid + "/" + ev.hotkey + "?block=" + ev.block], href: q(ev, "diagnosis") },
+    { title: "Why: likely causes, with on-chain evidence",
+      text: "Each cause is ranked by confidence and cites the block-level evidence behind it, with a next step.",
+      who: where(ev), same: "Same miner and block as step 1.", sel: '[data-tour="causes"]',
+      go: () => check(ev.hotkey, ev.netuid, "diagnosis", ev.block), fetch: [], href: q(ev, "diagnosis") },
+    { title: "Validator X-Ray: who stopped scoring it",
+      text: "Five validators each gave this miner a quarter of their weight, together all of it; at the pinned block none of them did. " +
+        "The chain shows that it happened and between which blocks, not why.",
+      who: where(vl), same: "A different miner. The values were checked against an archive node.", sel: '[data-tour="xray"]',
+      go: () => check(vl.hotkey, vl.netuid, "xray", vl.block),
+      fetch: ["find/" + vl.hotkey, "xray/" + vl.netuid + "/" + vl.hotkey + "?block=" + vl.block], href: q(vl, "xray") },
+    { title: "Survival simulator: what if its emission changed?",
+      text: "A hypothetical on one recorded snapshot: only this miner's emission changes, everyone else stays as they were. " +
+        "Each dot is its place in line; the shaded band is the warning zone.",
+      who: where(sim), same: "A different miner, number 2 in line at that block.", sel: '[data-tour="sim"]',
+      go: () => check(sim.hotkey, sim.netuid, "simulator", sim.block),
+      fetch: ["find/" + sim.hotkey, "survival/" + sim.netuid + "/" + sim.hotkey + "?change=15&block=" + sim.block], href: q(sim, "simulator") },
+    { title: "Replay: how the first miner's story ended",
+      text: "The card gives the time from the first critical warning to the deregistration, and separately what the estimate said at that moment. " +
+        "The estimate and the outcome are not the same number.",
+      who: "SN102 · UID " + (ev.uid ?? "") + " · snapshots from block 9,770,026 to its deregistration · recorded mainnet data",
+      same: "Same miner as steps 1 and 2.", sel: '[data-tour="replay"]', go: () => replay({ at: "end" }), fetch: ["replay"], href: "replay" },
+    { title: "How far can you trust it?",
+      text: "Two separate measurements: a replay of recorded history, and a forward test with frozen rules on new blocks only. " +
+        "The forward test is still running and says when its sample is small.",
+      who: "Whole-site figures, not one miner.", same: "", sel: '[data-tour="acc-replay"], [data-tour="acc-prospective"]',
+      go: () => accuracy(), fetch: ["accuracy", "prospective", "rca-accuracy"], href: "accuracy" },
+    { title: "Use it from a terminal or an AI agent",
+      text: "The same answers from the command line or an MCP server, read-only, from this site's public API. Nothing to install but uv.",
+      who: "Generic commands; put your own hotkey in.", same: "", sel: '[data-tour="ask"]', go: () => integrations(), fetch: [], href: "integrations" },
+  ];
+}
+
+async function tourStart(a, b) {
+  const auto = a === "auto" || b === "auto";
+  const n = /^\d+$/.test(a || "") ? Math.min(TOUR_SECONDS.length, Math.max(1, +a)) : 1;
+  if (!T) {
+    T = { auto, paused: false, i: n - 1, steps: null, timer: null, left: 0, runId: 0, t0: performance.now(), marks: [] };
+    tourPanel();
+    document.addEventListener("keydown", tourKeys);
+  } else T.auto = auto;
+  if (!T.steps) {
+    tourMsg("Loading the recorded cases…");
+    try { T.steps = tourSteps((await apiFetch("tour")).cases); }
+    catch (e) { tourMsg("The tour data did not load (" + e.message + ").", true); return; }
+  }
+  tourGo(n - 1);
+}
+
+function tourEnd() {
+  if (!T) return;
+  clearInterval(T.timer);
+  document.removeEventListener("keydown", tourKeys);
+  for (const x of document.querySelectorAll(".tour-hl")) x.classList.remove("tour-hl");
+  if (T.panel) T.panel.remove();
+  document.body.classList.remove("touring");
+  document.body.style.paddingBottom = "";
+  tourCache.clear();
+  T = null;
+}
+
+function tourPanel() {
+  const b = (label, fn, cls) => el("button", { type: "button", class: "small " + (cls || "ghost"), onclick: fn }, label);
+  T.ui = {
+    count: el("span", { class: "tour-count" }), title: el("b", { class: "tour-title" }), text: el("p", { class: "tour-text" }),
+    who: el("p", { class: "tour-who mono" }), same: el("p", { class: "tour-same" }), bar: el("i", {}), msg: el("p", { class: "tour-msg" }),
+    prev: b("← Previous", () => tourGo(T.done ? T.i : T.i - 1)),
+    next: b("Next →", () => { if (T.done) { T.t0 = performance.now(); tourGo(0); } else tourGo(T.i + 1); }, "primary"),
+    pause: b("Pause", tourPause), mode: b("", () => { T.auto = !T.auto; T.paused = false; tourGo(T.i); }),
+  };
+  const u = T.ui;
+  T.panel = el("aside", { class: "tour", role: "dialog", "aria-label": "Guided tour", "aria-live": "polite" },
+    el("div", { class: "tour-head" }, u.count, tag("Recorded mainnet data", "info"), el("span", { class: "grow" }), u.mode,
+      b("Restart", () => { T.paused = false; tourGo(0); }), b("✕ Exit", () => { tourEnd(); location.hash = "#/explore"; }, "ghost")),
+    u.title, u.text, u.who, u.same, u.msg, el("div", { class: "tour-bar" }, u.bar),
+    el("div", { class: "tour-ctl" }, u.prev, u.pause, u.next));
+  append(document.body, T.panel);
+  document.body.classList.add("touring");
+}
+
+function tourMsg(text, isErr) {
+  if (!T) return;
+  T.ui.msg.textContent = text || "";
+  T.ui.msg.className = "tour-msg" + (isErr ? " err" : "");
+  tourPad();
+}
+
+function tourPad() {
+  if (T && T.panel) document.body.style.paddingBottom = (T.panel.offsetHeight + 16) + "px";
+}
+
+async function tourGo(i) {
+  if (!T || !T.steps) return;
+  if (i >= T.steps.length) return tourFinish();
+  if (i < 0) i = 0;
+  clearInterval(T.timer);
+  const run = ++T.runId, st = T.steps[i], u = T.ui;
+  T.i = i; T.done = false;
+  u.count.textContent = (i + 1) + " / " + T.steps.length;
+  u.title.textContent = st.title; u.text.textContent = st.text;
+  u.who.textContent = st.who; u.same.textContent = st.same;
+  u.prev.disabled = i === 0; u.next.textContent = i === T.steps.length - 1 ? "Finish →" : "Next →";
+  u.mode.textContent = T.auto ? "Interactive" : "▶ Auto play";
+  u.pause.hidden = !T.auto; u.pause.textContent = T.paused ? "Resume" : "Pause";
+  u.bar.parentNode.hidden = !T.auto; u.bar.style.width = "0%";
+  tourMsg("");
+  for (const x of document.querySelectorAll(".tour-hl")) x.classList.remove("tour-hl");
+  const ahead = (p) => { if (!tourCache.has(p)) tourCache.set(p, apiFetch(p).catch((e) => { tourCache.delete(p); throw e; })); };
+  st.fetch.forEach(ahead);
+  const next = T.steps[i + 1];  // the next step's fixed data, fetched ahead
+  if (next) next.fetch.forEach((p) => { ahead(p); tourCache.get(p).catch(() => {}); });
+  if (!(T.rendered === st.href && document.querySelector(st.sel))) { T.rendered = st.href; st.go(); }
+  history.replaceState(null, "", "#/tour/" + (i + 1) + (T.auto ? "/auto" : ""));
+  tourPad();
+  const targets = await tourWait(st.sel, run);
+  if (run !== T?.runId) return;
+  history.replaceState(null, "", "#/tour/" + (i + 1) + (T.auto ? "/auto" : ""));
+  if (!targets.length) {
+    T.rendered = null;
+    tourMsg("This view did not load. Press Restart or Previous to try again, or go on to the next step.", true);
+    if (T.auto) tourPause(true);
+    return;
+  }
+  targets.forEach((x) => x.classList.add("tour-hl"));
+  tourScroll(targets[0]);
+  T.marks[i] = performance.now();
+  if (T.auto) tourClock(TOUR_SECONDS[i] * 1000, run);
+}
+
+// Wait until the step's element is on the page (its data has loaded).
+function tourWait(sel, run) {
+  return new Promise((done) => {
+    const t0 = performance.now();
+    const look = () => {
+      if (!T || run !== T.runId) return done([]);
+      const found = [...document.querySelectorAll(sel)];
+      if (found.length && !document.querySelector("main .skeleton")) return done(found);
+      if (performance.now() - t0 > 15000) return done([]);
+      setTimeout(look, 80);
+    };
+    look();
+  });
+}
+
+function tourScroll(x) {
+  const head = document.querySelector(".top") ? document.querySelector(".top").offsetHeight : 0;
+  const room = window.innerHeight - head - (T.panel ? T.panel.offsetHeight : 0);
+  const r = x.getBoundingClientRect();
+  const y = window.scrollY + r.top - head - Math.max(12, (room - r.height) / 2);
+  window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+}
+
+function tourClock(ms, run) {
+  T.left = ms;
+  let last = performance.now();
+  T.timer = setInterval(() => {
+    if (!T || run !== T.runId) return;
+    const now = performance.now();
+    if (!T.paused) T.left -= now - last;
+    last = now;
+    T.ui.bar.style.width = Math.min(100, 100 * (1 - T.left / ms)) + "%";
+    if (T.left <= 0) { clearInterval(T.timer); tourGo(T.i + 1); }
+  }, 100);
+}
+
+function tourPause(force) {
+  if (!T) return;
+  T.paused = force === true ? true : !T.paused;
+  T.ui.pause.textContent = T.paused ? "Resume" : "Pause";
+}
+
+function tourFinish() {
+  clearInterval(T.timer);
+  ++T.runId;
+  for (const x of document.querySelectorAll(".tour-hl")) x.classList.remove("tour-hl");
+  const total = (performance.now() - T.t0) / 1000;
+  T.lastTotal = total;
+  const links = el("div", { class: "row" },
+    el("a", { class: "btn small", href: "#/" }, "Try a live miner"),
+    el("a", { class: "btn small ghost", href: "#/explore" }, "Explore features"),
+    el("a", { class: "btn small ghost", href: "https://github.com/kemevo/Neuron-Doctor", rel: "noopener" }, "View GitHub"),
+    el("a", { class: "btn small ghost", href: "#/api" }, "API documentation"));
+  const u = T.ui;
+  u.count.textContent = "Done";
+  u.title.textContent = "That was Neuron Doctor on recorded mainnet data.";
+  u.text.textContent = "Every step used a real view of this site. The live site works the same way on the latest snapshots.";
+  u.who.textContent = ""; u.same.textContent = "";
+  u.bar.parentNode.hidden = true; u.pause.hidden = true; u.next.textContent = "↺ Start again"; u.prev.disabled = false;
+  T.done = true;
+  u.msg.replaceChildren(links); u.msg.className = "tour-msg";
+  history.replaceState(null, "", "#/tour/done");
+  tourPad();
+}
+
+function tourKeys(e) {
+  if (!T || e.target.closest("input, textarea, select")) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); tourGo(T.i + 1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); tourGo(T.i - 1); }
+  else if (e.key === " " && T.auto) { e.preventDefault(); tourPause(); }
+  else if (e.key === "Escape") { tourEnd(); location.hash = "#/explore"; }
+  else if (e.key === "Home") { e.preventDefault(); tourGo(0); }
+}
+
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === parts[0]);
   window.scrollTo(0, 0);
   if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3], parts[4]);
   if (parts[0] === "subnet" && parts[1]) return subnetPage(parts[1]);
+  if (parts[0] === "tour") return tourStart(parts[1], parts[2]);
+  tourEnd();
   if (parts[0] === "replay") return replay();
   if (parts[0] === "explore") return explorePage();
   if (parts[0] === "accuracy") return accuracy();
