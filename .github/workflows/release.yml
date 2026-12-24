@@ -1,12 +1,7 @@
 # Publishes the package to PyPI and the image to GitHub's registry when a
 # release is published on GitHub. Nothing here runs on an ordinary push.
 #
-# Before the first release (one time, by the repository owner):
-#   - PyPI: add a "pending trusted publisher" for project neuron-doctor,
-#     owner kemevo, repository Neuron-Doctor, workflow release.yml,
-#     environment pypi. No token is stored anywhere.
-#   - GitHub: after the first image is pushed, set the package
-#     ghcr.io/kemevo/neuron-doctor to public if anyone should pull it.
+# The one-time steps before the first release are in docs/release.md.
 name: release
 on:
   release:
@@ -22,18 +17,23 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest
+      - name: The release tag matches the package version
+        run: |
+          v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          test "${GITHUB_REF_NAME#v}" = "$v" || { echo "tag $GITHUB_REF_NAME, version $v"; exit 1; }
   pypi:
     needs: test
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install build && python -m build
+      - run: pip install build twine && python -m build && twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
   image:
     needs: test

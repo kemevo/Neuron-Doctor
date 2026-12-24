@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,13 +7,13 @@ name = "neuron-doctor"
 version = "0.1.0"
 description = "Explains why a Bittensor miner or validator is not earning, and warns before it is deregistered."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "kemevo" }]
 keywords = ["bittensor", "subtensor", "monitoring", "diagnostics", "telegram", "prometheus"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 dependencies = [
@@ -21,6 +21,11 @@ dependencies = [
     "typer>=0.12",
     "rich>=13.0",
 ]
+
+[project.urls]
+Homepage = "https://neurondoctor.mmcpro22.xyz"
+Repository = "https://github.com/kemevo/Neuron-Doctor"
+Documentation = "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/install.md"
 
 [project.optional-dependencies]
 # The chain reader. Kept optional so tests, replay and the demo run offline.
