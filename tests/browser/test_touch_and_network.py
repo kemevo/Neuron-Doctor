@@ -7,17 +7,19 @@ import re
 from .conftest import TIMINGS, finding, goto, settle, throttle
 
 
-def test_touch_controls(open_page):
+def test_touch_controls(open_page, tour_cases):
     page, probe = open_page("chromium", "390x844", "dark", touch=True)
     goto(page, "/#/tour")
     page.wait_for_function("() => document.querySelector('.tour-hl')")
     throttle()
     page.get_by_role("button", name=re.compile("Next")).tap()
     page.wait_for_function("() => document.querySelector('.tour').innerText.includes('2 / 7')")
-    # The survival simulator takes an emission change typed into a number box.
-    goto(page, "/#/tour/4")
-    page.wait_for_function("() => document.querySelector('.tour').innerText.includes('4 / 7')")
     page.get_by_role("button", name="✕ Exit").tap()
+    page.wait_for_function("() => !document.querySelector('.tour')")
+    # The survival simulator takes an emission change typed into a number box.
+    sim = tour_cases["simulator"]
+    goto(page, f"/#/check/{sim['hotkey']}/{sim['netuid']}/simulator/{sim['block']}")
+    settle(page)
     box = page.get_by_role("spinbutton")
     box.tap()
     box.fill("40")

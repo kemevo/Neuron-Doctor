@@ -3,20 +3,9 @@ no raw null/undefined/NaN."""
 
 from __future__ import annotations
 
-import json
-import time
-import urllib.request
-
 import pytest
 
-from .conftest import BASE, PHONES, _api_times, cases, goto, page_checks, settle, shot
-
-
-@pytest.fixture(scope="module")
-def tour_cases():
-    _api_times.append(time.time())
-    req = urllib.request.Request(BASE + "/api/tour", headers={"User-Agent": "nd-browser-tests"})
-    return json.load(urllib.request.urlopen(req, timeout=30))["cases"]
+from .conftest import PHONES, cases, goto, page_checks, settle, shot
 
 
 def pages(c):

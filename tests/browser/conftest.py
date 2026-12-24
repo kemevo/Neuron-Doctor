@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import urllib.request
 from collections import deque
 from pathlib import Path
 
@@ -132,6 +133,16 @@ def page_checks(page, where: str) -> list[str]:
 def shot(page, name: str) -> None:
     (OUT / "shots").mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(OUT / "shots" / f"{name}.png"))
+
+
+@pytest.fixture(scope="session")
+def tour_cases():
+    """The recorded cases the guided tour uses (fixed blocks, so the pages do not change)."""
+    throttle()
+    _api_times.append(time.time())
+    req = urllib.request.Request(BASE + "/api/tour", headers={"User-Agent": "nd-browser-tests"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)["cases"]
 
 
 @pytest.fixture(scope="session")
