@@ -306,3 +306,4 @@ td .mono, td a { white-space: nowrap; }
 .debug-log { position: fixed; top: 64px; right: 8px; z-index: 40; max-width: 46vw; max-height: 40vh; overflow: auto;
   background: var(--surface); border: 1px solid var(--bad); font-size: 11px; padding: 6px; white-space: pre-wrap; }
 .debug-log:empty { display: none; }
+@media (max-width: 700px) { .xray-table td, .xray-table th { white-space: nowrap; } }

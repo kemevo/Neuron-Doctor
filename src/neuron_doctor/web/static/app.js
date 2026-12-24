@@ -601,7 +601,7 @@ async function xrayView(netuid, hotkey, block) {
   if (x.validators.length) {
     const max = Math.max(1e-9, ...x.validators.map((v) => Math.max(v.weight_before, v.weight_now)));
     const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
-    append(wrap, el("div", { class: "scroll", "data-tour": "xray" }, el("table", {},
+    append(wrap, el("div", { class: "scroll", "data-tour": "xray" }, el("table", { class: "xray-table" },
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
         el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},

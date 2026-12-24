@@ -362,3 +362,11 @@ def test_tour_targets_exist_in_the_views():
     assert wanted <= marked
     assert "TOUR_SECONDS = [10, 10, 10, 10, 15, 10, 10]" in js  # 75 seconds of reading
     assert "localStorage" not in js[js.index("TOUR_SECONDS ="):js.index("function route()")]
+
+
+def test_pinned_views_cache_briefly():
+    from neuron_doctor.web.api import cache_policy
+    assert cache_policy("/api/diagnosis/102/HK", "block=9783418") == "public, max-age=300"
+    assert cache_policy("/api/xray/102/HK", "block=1") == "public, max-age=300"
+    assert cache_policy("/api/diagnosis/102/HK", "") == "no-store"
+    assert cache_policy("/api/health", "block=1") == "no-store"

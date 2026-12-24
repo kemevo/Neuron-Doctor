@@ -79,6 +79,11 @@ def cache_policy(path: str, query: str = "") -> str:
     if path.startswith("/api/v1/"):
         path = "/api/" + path[len("/api/v1/"):]
     if path.startswith("/api/"):
+        # A view pinned to an earlier block reads recorded data only, so a short browser
+        # cache is safe (the guided tour opens these); "now" views stay uncached.
+        pinned = ("/api/diagnosis/", "/api/xray/", "/api/survival/")
+        if "block=" in query and path.startswith(pinned):
+            return "public, max-age=300"
         return _CACHEABLE_API.get(path, "no-store")
     if path.startswith("/static/") and "v=" in query:
         return "public, max-age=31536000, immutable"  # the address changes with the file
