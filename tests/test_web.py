@@ -283,3 +283,54 @@ def test_examples_are_served_stale_while_a_new_pick_runs(client, monkeypatch):
             break
         time.sleep(0.01)
     assert calls  # a fresh pick was started in the background
+
+
+def test_cache_policy_per_kind_of_answer():
+    from neuron_doctor.web.api import cache_policy
+
+    assert cache_policy("/api/diagnosis/13/x") == "no-store"
+    assert cache_policy("/api/v1/portfolio/x") == "no-store"
+    assert cache_policy("/api/health") == "no-store"
+    assert cache_policy("/api/prospective") == "no-store"
+    assert "s-maxage=180" in cache_policy("/api/explore")
+    assert "s-maxage=86400" in cache_policy("/api/replay")
+    assert "immutable" in cache_policy("/static/app.js", "v=abc")
+    assert cache_policy("/static/app.js") == "no-cache"
+    assert cache_policy("/") == "no-cache"
+
+
+def test_answers_carry_server_timing_and_cache_headers(client):
+    c, _, _ = client
+    r = c.get("/api/health")
+    assert r.headers["server-timing"].startswith("app;dur=")
+    assert r.headers["cache-control"] == "no-store"
+    e = c.get("/api/explore")
+    assert "max-age=60" in e.headers["cache-control"]
+    assert e.json()["picked_at"] > 0
+
+
+def test_xray_can_be_pinned_to_a_block(client):
+    c, sim, snap = client
+    hk = snap.neurons[0].hotkey
+    pinned = c.get(f"/api/xray/{sim.netuid}/{hk}", params={"block": snap.block - 500}).json()
+    assert pinned["pinned_block"] == snap.block - 500
+    assert pinned["block"] <= snap.block - 500
+
+
+GONE = "5" + "Gone" * 12
+
+
+def test_explore_drops_live_examples_that_left_their_subnet(tmp_path):
+    from neuron_doctor import service
+
+    sim = SimulatedSubnet(seed=9)
+    with Store(tmp_path / "db.sqlite") as store:
+        store.save(sim.snapshot())
+        snap = store.latest(sim.netuid)
+        picks = {"critical": {"netuid": sim.netuid, "hotkey": GONE},
+                 "healthy": {"netuid": sim.netuid, "hotkey": snap.neurons[0].hotkey},
+                 "evicted": {"netuid": sim.netuid, "hotkey": GONE}}
+        out = service.drop_gone_examples(store, picks)
+    assert out["critical"] is None and out["dropped"] == ["critical"]
+    assert out["healthy"] is not None
+    assert out["evicted"] is not None  # describes the past, stays

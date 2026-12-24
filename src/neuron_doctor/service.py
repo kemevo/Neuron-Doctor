@@ -710,13 +710,42 @@ def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] 
             **asdict(simulate(snap, hotkey, rate, emission_changes=emission_changes))}
 
 
-def validator_xray(store: Store, netuid: int, hotkey: str, window_hours: float = 24.0
-                   ) -> dict[str, Any]:
-    x = xray(store, netuid, hotkey, window_blocks=int(window_hours * 3600 / BLOCK_SECONDS))
-    head = store.latest(netuid)
-    return {**asdict(x), "headline": x.headline(),
-            "subnet_concentration": subnet_concentration(store, head) if head else None,
-            **({"data": _freshness(head, store)} if head is not None else {})}
+def validator_xray(store: Store, netuid: int, hotkey: str, window_hours: float = 24.0,
+                   block: int | None = None) -> dict[str, Any]:
+    """The X-Ray now, or pinned to ``block`` (the newest snapshot at or before it)."""
+    x = xray(store, netuid, hotkey, block,
+             window_blocks=int(window_hours * 3600 / BLOCK_SECONDS))
+    head = store.latest(netuid, at_or_before=block) if block else store.latest(netuid)
+    out = {**asdict(x), "headline": x.headline(),
+           "subnet_concentration": subnet_concentration(store, head) if head else None,
+           "pinned_block": block}
+    if head is not None:
+        out["data"] = _freshness(store.latest(netuid), store)
+        out["collected_at"] = head.collected_at
+    return out
+
+
+# Explore picks that describe the miner as it is now; the others (evicted,
+# coldkey) describe the past or the owner and stay valid.
+_LIVE_PICKS = ("critical", "at_risk", "healthy", "early_warning", "validator_stopped")
+
+
+def drop_gone_examples(store: Store, picks: dict[str, Any]) -> dict[str, Any]:
+    """Set a live pick to None when its hotkey is no longer on its subnet, so the
+    page falls back to the recorded incident instead of opening a stale case."""
+    out = dict(picks)
+    here: dict[int, set[str]] = {}
+    for key in _LIVE_PICKS:
+        p = out.get(key)
+        if not p or "hotkey" not in p:
+            continue
+        if p["netuid"] not in here:
+            snap = store.latest(p["netuid"])
+            here[p["netuid"]] = {n.hotkey for n in snap.neurons} if snap else set()
+        if p["hotkey"] not in here[p["netuid"]]:
+            out[key] = None
+            out.setdefault("dropped", []).append(key)
+    return out
 
 
 def subnet_concentration(store: Store, snap) -> dict[str, Any] | None:

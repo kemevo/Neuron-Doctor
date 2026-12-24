@@ -62,6 +62,29 @@ def versioned(page: Path) -> str:
 
 API_VERSION = "1"
 
+# Cache-Control per kind of answer (see docs/performance.md). Live answers are
+# never cached anywhere; slow-changing ones may be kept briefly by browsers and,
+# if a cache rule is ever added for this host, by Cloudflare (s-maxage).
+_CACHEABLE_API = {
+    "/api/explore": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
+    "/api/examples": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
+    "/api/replay": "public, max-age=3600, s-maxage=86400",
+    "/api/accuracy": "public, max-age=60, s-maxage=300",
+    "/api/rca-accuracy": "public, max-age=60, s-maxage=300",
+}
+
+
+def cache_policy(path: str, query: str = "") -> str:
+    if path.startswith("/api/v1/"):
+        path = "/api/" + path[len("/api/v1/"):]
+    if path.startswith("/api/"):
+        return _CACHEABLE_API.get(path, "no-store")
+    if path.startswith("/static/") and "v=" in query:
+        return "public, max-age=31536000, immutable"  # the address changes with the file
+    if path.startswith("/static/"):
+        return "public, max-age=604800" if path.endswith((".svg", ".png", ".ico")) else "no-cache"
+    return "no-cache"  # the page itself: revalidate on every visit
+
 
 def create_app(
     db_path: str,
@@ -109,6 +132,7 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        started = time.perf_counter()
         if request.url.path.startswith("/api/") and request.url.path not in (
             "/api/docs", "/api/openapi.json", "/api/health"
         ):
@@ -120,9 +144,10 @@ def create_app(
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if not request.url.path.startswith("/api/"):
-            # The page and its files change on every deploy; let browsers revalidate.
-            response.headers["Cache-Control"] = "no-cache"
+        response.headers.setdefault("Cache-Control", cache_policy(request.url.path,
+                                                                   request.url.query))
+        # How long this server took, so a slow answer can be split into app and network.
+        response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - started) * 1000:.1f}"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -183,6 +208,8 @@ def create_app(
     def _examples_now() -> dict:
         return service.examples(store())
 
+    failed: dict[str, float] = {}
+
     def stale_while_refreshing(key: str, compute, max_age: float = 600) -> Any:
         """Serve the last answer at once; when it is older than ``max_age``, pick a
         new one in one background thread (never two at a time for the same key).
@@ -203,8 +230,9 @@ def create_app(
                 def work():
                     try:
                         cache[key] = (time.time(), compute())
+                        failed.pop(key, None)
                     except Exception:  # keep serving the old answer; next request retries
-                        pass
+                        failed[key] = time.time()
                     finally:
                         with refresh_lock:
                             refreshing.discard(key)
@@ -231,7 +259,13 @@ def create_app(
         """A real example for every feature, for the Explore page, picked from the
         latest snapshots. Refreshed in the background every 10 minutes; the answer
         says when it was picked."""
-        return stale_while_refreshing("explore", _explore_now)
+        out = stale_while_refreshing("explore", _explore_now)
+        picked_at = cache.get("explore", (time.time(),))[0]
+        out = {**out, "picked_at": picked_at, "refresh_failed_at": failed.get("explore")}
+        if time.time() - picked_at > 900:
+            # An old pick (the newest pick failed): drop live examples that no longer hold.
+            out = service.drop_gone_examples(store(), out)
+        return out
 
     @app.get("/api/docs", include_in_schema=False)
     def docs():
@@ -328,9 +362,11 @@ def create_app(
         return answer(service.survival(store(), netuid, hotkey_ok(hotkey), extra))
 
     @app.get("/api/xray/{netuid}/{hotkey}")
-    def xray(netuid: int, hotkey: str) -> dict:
-        """Each validator's weight on this miner now and a day ago, and who stopped."""
-        return service.validator_xray(store(), netuid, hotkey_ok(hotkey))
+    def xray(netuid: int, hotkey: str, block: int | None = None) -> dict:
+        """Each validator's weight on this miner now (or at ``block``) and up to a day
+        earlier, and who stopped. With ``block`` the answer is pinned to that block, so
+        a link to it shows the same case later."""
+        return service.validator_xray(store(), netuid, hotkey_ok(hotkey), block=block)
 
     timelines: dict[tuple, dict] = {}
 

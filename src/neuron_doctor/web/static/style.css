@@ -271,3 +271,4 @@ td .mono, td a { white-space: nowrap; }
 .feature .mono { overflow-wrap: anywhere; }
 .code pre { padding-right: 76px; overflow-x: auto; }
 .code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code button[disabled]{opacity:.45;cursor:not-allowed}

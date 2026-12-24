@@ -79,9 +79,11 @@ function fail(e) {
 }
 function kpi(big, small, sev) { return el("div", { class: "kpi" + (sev ? " " + sev : "") }, el("b", {}, big), el("span", {}, small)); }
 function tag(text, sev) { return el("span", { class: "tag " + (sev || "") }, text); }
-function copyBlock(text) {
+function copyBlock(text, { disabled = false } = {}) {
   const b = el("button", { class: "ghost small", type: "button", "aria-label": "Copy" }, "Copy");
+  if (disabled) b.disabled = true;
   b.addEventListener("click", async () => {
+    if (b.disabled) return;
     try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch (_) { b.textContent = "Select and copy"; }
     setTimeout(() => (b.textContent = "Copy"), 1600);
   });
@@ -403,7 +405,7 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
       el("a", { class: "chip", href: "#/check/" + hotkey + "/" + f.netuid }, "SN" + f.netuid))) : null,
     tabs, body);
   const first = views[tabWanted] ? tabWanted : "diagnosis";
-  show(first, first === "diagnosis" ? atBlock : null);
+  show(first, first === "diagnosis" || first === "xray" ? atBlock : null);
 }
 
 // A warn row says whether its warning is still preliminary (one reading) or confirmed.
@@ -569,15 +571,18 @@ function baselineBox(netuid, hotkey, d) {
   return box;
 }
 
-async function xrayView(netuid, hotkey) {
-  const x = await api("xray/" + netuid + "/" + hotkey);
-  const wrap = el("div", { class: "stack" }, staleNote(x.data), el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
+async function xrayView(netuid, hotkey, block) {
+  const x = await api("xray/" + netuid + "/" + hotkey + (block ? "?block=" + block : ""));
+  const pinned = block ? el("div", { class: "notice" }, el("b", {}, "Pinned to block " + x.block + (x.collected_at ? " (" + fmt.time(x.collected_at) + ")" : "") + ". "),
+    "This is the case as recorded then, so the link keeps showing it. ",
+    el("a", { href: "#/check/" + hotkey + "/" + netuid + "/xray" }, "Open the live X-Ray →")) : null;
+  const wrap = el("div", { class: "stack" }, pinned || staleNote(x.data), el("div", { class: "verdict " + (x.validators.some((v) => v.status === "stopped") ? "critical" :
     x.validators.some((v) => v.status === "reduced") ? "warn" : "ok") }, el("b", {}, x.headline)));
   if (x.baseline_blocks) {
     const ago = (b) => (x.block - b) * 12 / 3600;
     const from = ago(x.baseline_blocks[1]), to = ago(x.baseline_blocks[0]);
-    append(wrap, el("p", { class: "small muted" }, "Compared with " + fmt.hours(from) + " to " + fmt.hours(to) + " ago (blocks " +
-      x.baseline_blocks[0] + "–" + x.baseline_blocks[1] + "), now = block " + x.block +
+    append(wrap, el("p", { class: "small muted" }, "Compared with " + fmt.hours(from) + " to " + fmt.hours(to) + (block ? " before it" : " ago") + " (blocks " +
+      x.baseline_blocks[0] + "–" + x.baseline_blocks[1] + "), " + (block ? "pinned" : "now") + " = block " + x.block +
       ". Weight is the share of each validator's weights that goes to this miner."),
       to < 23 ? el("p", { class: "notice" }, "Validator weights have been recorded only since 23 December 2026, so this compares with " +
         fmt.hours(to) + " ago at most, not a full day yet. It moves to a 24-hour comparison by itself once the history is there.") : null);
@@ -1127,7 +1132,6 @@ function renderExplore(ex, subs, acc, loading) {
     example ? el("span", { class: "small mono" }, example)
       : el("span", { class: "small faint" + (loading ? " skeleton" : "") }, loading ? "Finding a live example…" : fallback || "No live example right now."),
     href ? el("a", { class: "btn small", href }, "Open →") : null);
-  const ago = (p) => p && has(p.collected_at) ? "picked from the snapshot of " + fmt.time(p.collected_at) : "";
   const crit = ex.critical || ex.at_risk;
   const measured = new Set(ex.measured_subnets || []);
   const group = (title, cards) => [el("h2", {}, title), el("div", { class: "grid g3" }, cards)];
@@ -1138,7 +1142,8 @@ function renderExplore(ex, subs, acc, loading) {
       "Examples change as the chain moves."),
     group("Is my miner in trouble?", [
       card("Diagnosis", "Where does it stand, and what should I do?", "Health, place in the eviction line, time left, likely causes with on-chain evidence.",
-        chk(crit), crit ? where(crit, crit.rank ? "place " + crit.rank + " of " + crit.candidates : "") : null),
+        crit ? chk(crit) : loading ? null : "#/replay", crit ? where(crit, crit.rank ? "place " + crit.rank + " of " + crit.candidates : "") : null,
+        "No miner is in the warning zone right now; open the recorded incident instead."),
       card("Early warning", "Is a warning coming?", "The first reading of an eviction warning, shown on the web before the second reading confirms it.",
         chk(ex.early_warning), ex.early_warning ? where(ex.early_warning) : null, "No unconfirmed warning on any subnet right now; see the at-risk diagnosis."),
       card("Survival simulator", "How much do I need to improve?", "Place in line and time left if emission or the registration rate changed.",
@@ -1146,7 +1151,7 @@ function renderExplore(ex, subs, acc, loading) {
       card("A healthy miner", "What does fine look like?", "The same diagnosis for a miner far back in the line with nothing wrong.",
         chk(ex.healthy), where(ex.healthy))]),
     group("Why did it change?", [
-      card("Validator X-Ray", "Who stopped scoring me?", "Every validator's weight on the miner now and a day earlier: who stopped, who reduced.",
+      card("Validator X-Ray", "Who stopped scoring me?", "Which validators stopped scoring the miner, cut its weight or raised it, against the recorded weights of up to a day earlier.",
         chk(ex.validator_stopped, "xray"), ex.validator_stopped ? where(ex.validator_stopped, "validator " + fmt.short(ex.validator_stopped.validator) + " stopped") : null),
       card("Compare", "How do I compare with others?", "The miner next to the subnet median, the top 10% and the miners just outside the warning zone.",
         chk(ex.at_risk || ex.healthy, "compare"), where(ex.at_risk || ex.healthy)),
@@ -1158,7 +1163,8 @@ function renderExplore(ex, subs, acc, loading) {
       card("Real incident replay", "Could it have been seen coming?", "A real eviction, snapshot by snapshot, with the alerts the engine sent along the way.",
         "#/replay", "recorded mainnet incident"),
       card("Accuracy", "How far can I trust it?", "Every recorded eviction replayed, the frozen prospective test, and the root cause check.",
-        "#/accuracy", acc && acc.totals ? fmt.pct(acc.totals.recall, 1) + " of " + fmt.int(acc.totals.scored) + " evictions warned in advance (replay)" : null)]),
+        "#/accuracy", acc && acc.totals ? fmt.pct(acc.totals.recall, 1) + " of " + fmt.int(acc.totals.scored) + " eligible evictions warned in advance (replay" +
+          (acc.totals.observed ? "; " + fmt.int(acc.totals.observed) + " observed" : "") + ")" : null)]),
     group("Whole subnet and owner", [
       card("Coldkey portfolio", "How are all my miners doing?", "Every hotkey a coldkey owns on the recorded subnets, most at risk first.",
         ex.coldkey ? "#/portfolio/" + ex.coldkey.coldkey : null, ex.coldkey ? where(ex.coldkey, ex.coldkey.hotkeys_here + " hotkeys") : null),
@@ -1172,12 +1178,23 @@ function renderExplore(ex, subs, acc, loading) {
     el("p", { class: "muted" }, "The same answers outside the browser, from this site's public API. Read-only; nothing to set up but uv."),
     el("div", { class: "grid g2" },
       el("div", { class: "card" }, el("b", {}, "Command line"),
-        wrapped(copyBlock("uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask " + (crit ? crit.hotkey : "<hotkey>")))),
+        wrapped(copyBlock("uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask " + (crit ? crit.hotkey : "YOUR_HOTKEY"), { disabled: !crit })),
+        crit ? null : el("p", { class: "small faint" }, loading ? "Copy turns on once a real hotkey has loaded."
+          : "No live example to fill in right now. Put your own hotkey in place of YOUR_HOTKEY.")),
       el("div", { class: "card" }, el("b", {}, "AI agents (MCP)"),
         wrapped(copyBlock('{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [\n  "--from", "neuron-doctor[mcp] @ git+https://github.com/kemevo/Neuron-Doctor",\n  "neuron-doctor", "mcp"]}}}')))),
     el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "#/api" }, "API reference"),
       el("a", { class: "btn ghost small", href: "#/integrations" }, "Telegram, Prometheus, Grafana")),
-    el("p", { class: "small faint mt" }, crit ? "Examples " + ago(crit) + "." : ""));
+    el("p", { class: "small faint mt" }, pickedLine(ex)));
+}
+
+function pickedLine(ex) {
+  if (!ex || !ex.picked_at) return "";
+  const at = new Date(ex.picked_at * 1000), mins = Math.round((Date.now() - at) / 60000);
+  let line = "Examples picked at " + at.toISOString().slice(11, 16) + " UTC (" + (mins < 1 ? "just now" : mins + " min ago") + "), refreshed every 10 minutes.";
+  if (ex.refresh_failed_at) line += " The newest refresh failed, so these are the last good examples.";
+  if ((ex.dropped || []).length) line += " Examples whose miner has left its subnet since were removed.";
+  return line;
 }
 
 // ---------------------------------------------------------------- accuracy
@@ -1205,7 +1222,7 @@ function prospectiveBlock(p) {
       " follow every miner on each new snapshot and log each eviction warning the moment it is made, before anyone knows how it ends. " +
       "Nothing is recomputed afterwards, and no notification is sent. A warning counts as right or wrong only once its 48 hours have passed."),
     el("div", { class: "grid g4" },
-      kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " evictions warned so far" +
+      kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " eligible evictions warned so far" +
         (t.evaluated < 30 ? " (too few to judge yet)" : ""), t.evaluated >= 30 ? "ok" : ""),
       kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
       kpi(fmt.int(t.pending), "warnings whose 48 hours are not over yet"),
@@ -1268,7 +1285,7 @@ async function accuracy() {
     el("p", { class: "lead" }, "Replay feeds recorded mainnet snapshots through the same checks and alert engine that run live, then " +
       "checks every deregistration that actually happened. No result is hand-picked: every subnet recorded is in the table."),
     el("div", { class: "grid g4" },
-      kpi(fmt.pct(a.totals.recall), "recall: " + fmt.int(a.totals.warned) + " of " + fmt.int(a.totals.scored) + " evictions warned in advance", "ok"),
+      kpi(fmt.pct(a.totals.recall), "recall: " + fmt.int(a.totals.warned) + " of " + fmt.int(a.totals.scored) + " eligible evictions warned in advance", "ok"),
       kpi(fmt.pct(precision) + (has(incidentPrecision) ? " / " + fmt.pct(incidentPrecision) : ""),
         "precision per alert" + (has(incidentPrecision) ? " / per incident" : "") + ": warnings followed by a real eviction within 48 h"),
       kpi(fmt.int(a.totals.observed), "deregistrations observed"),
