@@ -692,14 +692,70 @@ def survival_cmd(
 @app.command("mcp")
 def mcp_cmd(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data to answer from."),
+    api: str = typer.Option(None, help="Answer from this Neuron Doctor site instead of a "
+                            "database; used by default when there is no database."),
 ) -> None:
     """Run the read-only MCP server (stdio) for AI agents."""
-    from .mcp_server import main
+    import sys
 
-    if not db.exists():
-        console.print(f"[red]no database at {db}[/red]")
-        raise typer.Exit(2)
-    main(str(db))
+    from .mcp_server import main
+    from .remote import PUBLIC_SITE
+
+    if api is None and not db.exists():
+        api = PUBLIC_SITE
+        print(f"neuron-doctor: no database at {db}; answering from {api}", file=sys.stderr)
+    main(str(db), api)
+
+
+@app.command("ask")
+def ask_cmd(
+    hotkey: str = typer.Argument(..., help="The hotkey (SS58 address)."),
+    netuid: int = typer.Option(None, help="Subnet; default: every recorded subnet it is on."),
+    api: str = typer.Option(None, help="Neuron Doctor site to ask (default: the public one)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """Diagnose a hotkey from a Neuron Doctor site, with nothing to set up."""
+    from .remote import PUBLIC_SITE, Remote, RemoteError
+
+    r = Remote(api or PUBLIC_SITE)
+    try:
+        nets = [netuid] if netuid is not None else [f["netuid"] for f in r.find_hotkey(hotkey)]
+        if not nets:
+            console.print(f"{hotkey} is not registered on any subnet {r.base} records.\n"
+                          f"Recorded subnets: {', '.join(str(s['netuid']) for s in r.subnets())}")
+            raise typer.Exit(1)
+        out = [r.diagnosis(n, hotkey) for n in nets]
+    except RemoteError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from None
+    if as_json:
+        print(json.dumps(out if netuid is None else out[0], indent=2))
+        return
+    for d in out:
+        _print_remote_diagnosis(d, r.base)
+
+
+def _print_remote_diagnosis(d: dict, base: str) -> None:
+    risk = d.get("eviction_risk") or {}
+    data = d.get("data") or {}
+    where = f"uid {d['uid']}" if d.get("uid") is not None else "not registered"
+    console.print(f"[bold]SN{d['netuid']}[/bold] {d['hotkey']} ({where}, {d.get('role') or '-'})")
+    console.print(f"  {d.get('headline', '')}")
+    line = f"  eviction risk: {risk.get('level', '-')}"
+    if risk.get("rank") is not None:
+        line += f", place {risk['rank']} of {risk.get('candidates')}"
+    if risk.get("eta_hours") is not None:
+        line += f", about {risk['eta_hours']:.1f} h left"
+    if risk.get("stage"):
+        line += f" ({risk['stage']} warning)"
+    console.print(line)
+    for c in (d.get("causes") or [])[:3]:
+        console.print(f"  - {c.get('title') or c.get('cause')}"
+                      + (f" ({c['confidence']})" if c.get("confidence") else ""))
+    for a in (d.get("actions") or [])[:3]:
+        console.print(f"  → {a if isinstance(a, str) else a.get('title') or a.get('text')}")
+    blk = d.get("block") or data.get("block")
+    console.print(f"  [dim]block {blk}, {base}/#/check/{d['hotkey']}/{d['netuid']}[/dim]")
 
 
 @app.command("export-replay")

@@ -1,0 +1,58 @@
+# Publishes the package to PyPI and the image to GitHub's registry when a
+# release is published on GitHub. Nothing here runs on an ordinary push.
+#
+# Before the first release (one time, by the repository owner):
+#   - PyPI: add a "pending trusted publisher" for project neuron-doctor,
+#     owner kemevo, repository Neuron-Doctor, workflow release.yml,
+#     environment pypi. No token is stored anywhere.
+#   - GitHub: after the first image is pushed, set the package
+#     ghcr.io/kemevo/neuron-doctor to public if anyone should pull it.
+name: release
+on:
+  release:
+    types: [published]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest
+  pypi:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build && python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: COMMIT=${{ github.sha }}
+          tags: |
+            ghcr.io/kemevo/neuron-doctor:${{ github.event.release.tag_name }}
+            ghcr.io/kemevo/neuron-doctor:latest

@@ -11,7 +11,8 @@ never suggest signing anything.
 
 ## Tools
 
-With the MCP server (`neuron-doctor mcp --db <path>`):
+With the MCP server (`neuron-doctor mcp --db <path>`, or `neuron-doctor mcp` alone to answer
+from the public site, https://neurondoctor.mmcpro22.xyz):
 
 | Tool | Use it for |
 | --- | --- |

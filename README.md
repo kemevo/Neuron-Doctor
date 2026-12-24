@@ -87,7 +87,7 @@ within minutes. Neuron Doctor now warns before immunity ends when a neuron
 would then be near the front of the line.
 
 Subnets 114, 44 and 80 are recorded from 24 December 2026 and are not in these
-figures yet. How everything is computed: [docs/accuracy.md](docs/accuracy.md).
+figures yet. How everything is computed: [docs/accuracy.md](docs/accuracy.md). Short project texts: [docs/pitch.md](docs/pitch.md).
 
 ## Demo
 
@@ -119,6 +119,29 @@ few minutes.
   is how the tests and the demo work.
 
 ## Quick start
+
+Ask the live site about any hotkey on a recorded subnet, with nothing to set up
+([uv](https://docs.astral.sh/uv/) runs it without installing):
+
+```bash
+uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask <hotkey>
+```
+
+Give an AI agent the same answers through MCP (Claude Desktop, Cursor and
+others), again from the live site:
+
+```json
+{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [
+  "--from", "neuron-doctor[mcp] @ git+https://github.com/kemevo/Neuron-Doctor",
+  "neuron-doctor", "mcp"]}}}
+```
+
+Both only read the site's public API. `--api <url>` points them at your own
+instance. Once the package is on PyPI these become `uvx neuron-doctor ask
+<hotkey>` and `uvx --from "neuron-doctor[mcp]" neuron-doctor mcp`; see
+[docs/install.md](docs/install.md).
+
+### Record your own data
 
 ```bash
 pip install -e ".[all]"
