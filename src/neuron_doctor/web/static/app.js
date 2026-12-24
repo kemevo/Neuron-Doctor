@@ -404,8 +404,10 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
     append(tabs, el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
   }
   put(app,
-    el("div", { class: "eyebrow" }, pick.uid === "?" ? "subnet " + pick.netuid + " · not registered now" : pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
-    el("h1", { class: "page" }, "Subnet " + pick.netuid + (pick.uid === "?" ? " · earlier registration" : " · UID " + pick.uid)),
+    el("div", { class: "eyebrow" }, atBlock ? "subnet " + pick.netuid + " · as recorded at block " + fmt.int(atBlock) :
+      pick.uid === "?" ? "subnet " + pick.netuid + " · not registered now" : pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
+    el("h1", { class: "page" }, "Subnet " + pick.netuid + (atBlock ? " · block " + fmt.int(atBlock) :
+      pick.uid === "?" ? " · earlier registration" : " · UID " + pick.uid)),
     el("div", { class: "row" }, el("span", { class: "hk" }, hotkey),
       el("a", { class: "chip", href: "#/subnet/" + pick.netuid }, "Subnet overview →")),
     unmeasuredNote(subMeta),
@@ -444,7 +446,7 @@ async function diagView(netuid, hotkey, block) {
         el("a", { class: "btn ghost", href: "#/subnet/" + netuid }, "Subnet overview")));
   }
   const wrap = el("div", { class: "stack" }, d.historical ? el("div", { class: "notice" },
-    el("b", {}, "Historical diagnosis · block " + fmt.int(d.historical.block)),
+    el("b", {}, "Historical diagnosis · UID " + d.uid + " · block " + fmt.int(d.historical.block)),
     " · recorded " + fmt.time(d.historical.collected_at) + (d.historical.requested_block !== d.historical.block ?
       " (the last snapshot at or before block " + fmt.int(d.historical.requested_block) + ")" : "") + ". ",
     el("a", { href: "#/check/" + hotkey + "/" + netuid + "/diagnosis" }, "View current status →")) : staleNote(d.data));
@@ -794,8 +796,8 @@ function simTable(s) {
     t.already ? ["already there", ""] :
     t.change_pct === null ? ["needs " + (t.emission_rao <= 1 ? "any emission above zero" : (t.emission_rao / 1e9).toFixed(4) + " α per epoch"), "it earns nothing now"] :
     [(t.change_pct < 0.1 ? "+<0.1%" : "+" + t.change_pct.toFixed(1) + "%") + " emission", (t.emission_rao / 1e9).toFixed(4) + " α per epoch"];
-  return el("div", { class: "stack", "data-tour": "sim" },
-    el("div", { class: "row" }, tag("hypothetical", "info"), el("span", { class: "small muted" },
+  return el("div", { class: "stack" },
+    el("div", { class: "row", "data-tour": "sim" }, tag("hypothetical", "info"), el("span", { class: "small muted" },
       "What-if scenarios on the same snapshot: the other miners stay as they were. Not a forecast.")),
     rankLines(s),
     el("div", { class: "scroll" }, el("table", {},
@@ -834,7 +836,7 @@ function rankLines(s) {
       svg("text", { x: x(r.rank) + (x(r.rank) > W - R - 40 ? -10 : 10), y: y + 4, class: "tick",
         "text-anchor": x(r.rank) > W - R - 40 ? "end" : "start" }, String(r.rank)));
   });
-  return el("div", { class: "card" }, el("div", { class: "eyebrow" }, "Place in line by scenario"), g);
+  return el("div", { class: "card rank-lines", "data-tour": "sim" }, el("div", { class: "eyebrow" }, "Place in line by scenario"), g);
 }
 
 async function timelineView(netuid, hotkey) {
@@ -1472,7 +1474,7 @@ function tourSteps(c) {
       fetch: ["find/" + ev.hotkey, "subnets", "diagnosis/" + ev.netuid + "/" + ev.hotkey + "?block=" + ev.block], href: q(ev, "diagnosis") },
     { title: "Why: likely causes, with on-chain evidence",
       text: "Each cause is ranked by confidence and cites the block-level evidence behind it, with a next step.",
-      who: where(ev), same: "Same miner and block as step 1.", sel: '[data-tour="causes"]',
+      who: where(ev), same: "Same miner and block as step 1.", sel: '[data-tour="causes"] > .cause:nth-child(2)',
       go: () => check(ev.hotkey, ev.netuid, "diagnosis", ev.block), fetch: [], href: q(ev, "diagnosis") },
     { title: "Validator X-Ray: who stopped scoring it",
       text: "Five validators each gave this miner a quarter of their weight, together all of it; at the pinned block none of them did. " +
@@ -1494,7 +1496,8 @@ function tourSteps(c) {
     { title: "How far can you trust it?",
       text: "Two separate measurements: a replay of recorded history, and a forward test with frozen rules on new blocks only. " +
         "The forward test is still running and says when its sample is small.",
-      who: "Whole-site figures, not one miner.", same: "", sel: '[data-tour="acc-replay"], [data-tour="acc-prospective"]',
+      who: "Whole-site figures, not one miner.", same: "", sel: '[data-tour="acc-replay"]', then: '[data-tour="acc-prospective"]',
+      thenText: "Second, the forward test: frozen rules on new blocks only. Its precision is judged only once each warning's 48 hours are over.",
       go: () => accuracy(), fetch: ["accuracy", "prospective", "rca-accuracy"], href: "accuracy" },
     { title: "Use it from a terminal or an AI agent",
       text: "The same answers from the command line or an MCP server, read-only, from this site's public API. Nothing to install but uv.",
@@ -1536,17 +1539,26 @@ function tourPanel() {
     count: el("span", { class: "tour-count" }), title: el("b", { class: "tour-title" }), text: el("p", { class: "tour-text" }),
     who: el("p", { class: "tour-who mono" }), same: el("p", { class: "tour-same" }), bar: el("i", {}), msg: el("p", { class: "tour-msg" }),
     prev: b("← Previous", () => tourGo(T.done ? T.i : T.i - 1)),
-    next: b("Next →", () => { if (T.done) { T.t0 = performance.now(); tourGo(0); } else tourGo(T.i + 1); }, "primary"),
+    next: b("Next →", tourNext, "primary"),
     pause: b("Pause", tourPause), mode: b("", () => { T.auto = !T.auto; T.paused = false; tourGo(T.i); }),
   };
   const u = T.ui;
   T.panel = el("aside", { class: "tour", role: "dialog", "aria-label": "Guided tour", "aria-live": "polite" },
-    el("div", { class: "tour-head" }, u.count, tag("Recorded mainnet data", "info"), el("span", { class: "grow" }), u.mode,
-      b("Restart", () => { T.paused = false; tourGo(0); }), b("✕ Exit", () => { tourEnd(); location.hash = "#/explore"; }, "ghost")),
-    u.title, u.text, u.who, u.same, u.msg, el("div", { class: "tour-bar" }, u.bar),
-    el("div", { class: "tour-ctl" }, u.prev, u.pause, u.next));
+    el("div", { class: "tour-bar" }, u.bar),
+    el("div", { class: "tour-in" },
+      el("div", { class: "tour-head" }, u.count, tag("Recorded mainnet data", "info"), el("span", { class: "grow" }), u.mode,
+        b("Restart", () => { T.paused = false; tourGo(0); }), b("✕ Exit", () => { tourEnd(); location.hash = "#/explore"; }, "ghost")),
+      el("div", { class: "tour-body" },
+        el("div", { class: "tour-info" }, u.title, u.text, u.who, u.same, u.msg),
+        el("div", { class: "tour-ctl" }, u.prev, u.pause, u.next))));
   append(document.body, T.panel);
   document.body.classList.add("touring");
+}
+
+function tourNext() {
+  if (T.done) { T.t0 = performance.now(); tourGo(0); return; }
+  if (!T.auto && tourSecond()) return;
+  tourGo(T.i + 1);
 }
 
 function tourMsg(text, isErr) {
@@ -1592,10 +1604,29 @@ async function tourGo(i) {
     if (T.auto) tourPause(true);
     return;
   }
-  targets.forEach((x) => x.classList.add("tour-hl"));
-  tourScroll(targets[0]);
+  T.part = 0;
+  tourFocus(targets);
   T.marks[i] = performance.now();
   if (T.auto) tourClock(TOUR_SECONDS[i] * 1000, run);
+}
+
+function tourFocus(targets) {
+  for (const x of document.querySelectorAll(".tour-hl")) x.classList.remove("tour-hl");
+  targets.forEach((x) => x.classList.add("tour-hl"));
+  tourScroll(targets);
+}
+
+// A step with a second part (accuracy: replay, then the forward test) moves to it
+// half-way in auto play, or on the first Next in interactive mode.
+function tourSecond() {
+  const st = T.steps[T.i];
+  if (!st.then || T.part) return false;
+  const found = [...document.querySelectorAll(st.then)];
+  if (!found.length) return false;
+  T.part = 1;
+  T.ui.text.textContent = st.thenText || st.text;
+  tourFocus(found);
+  return true;
 }
 
 // Wait until the step's element is on the page (its data has loaded).
@@ -1613,12 +1644,15 @@ function tourWait(sel, run) {
   });
 }
 
-function tourScroll(x) {
+// Bring the highlighted elements into the space between the header and the panel:
+// centred when they fit, top-aligned when they do not.
+function tourScroll(xs) {
   const head = document.querySelector(".top") ? document.querySelector(".top").offsetHeight : 0;
   const room = window.innerHeight - head - (T.panel ? T.panel.offsetHeight : 0);
-  const r = x.getBoundingClientRect();
-  const y = window.scrollY + r.top - head - Math.max(12, (room - r.height) / 2);
-  window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+  const top = Math.min(...xs.map((x) => x.getBoundingClientRect().top));
+  const bottom = Math.max(...xs.map((x) => x.getBoundingClientRect().bottom));
+  const y = window.scrollY + top - head - Math.max(12, (room - (bottom - top)) / 2);
+  window.scrollTo({ top: Math.max(0, y), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function tourClock(ms, run) {
@@ -1630,6 +1664,7 @@ function tourClock(ms, run) {
     if (!T.paused) T.left -= now - last;
     last = now;
     T.ui.bar.style.width = Math.min(100, 100 * (1 - T.left / ms)) + "%";
+    if (T.left <= ms / 2) tourSecond();
     if (T.left <= 0) { clearInterval(T.timer); tourGo(T.i + 1); }
   }, 100);
 }
@@ -1665,7 +1700,7 @@ function tourFinish() {
 
 function tourKeys(e) {
   if (!T || e.target.closest("input, textarea, select")) return;
-  if (e.key === "ArrowRight") { e.preventDefault(); tourGo(T.i + 1); }
+  if (e.key === "ArrowRight") { e.preventDefault(); tourNext(); }
   else if (e.key === "ArrowLeft") { e.preventDefault(); tourGo(T.i - 1); }
   else if (e.key === " " && T.auto) { e.preventDefault(); tourPause(); }
   else if (e.key === "Escape") { tourEnd(); location.hash = "#/explore"; }
