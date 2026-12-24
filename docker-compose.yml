@@ -84,7 +84,10 @@ services:
       - no-new-privileges:true
     cap_drop: ["ALL"]
     mem_limit: 256m
-    cpus: 0.5
+    # 1 CPU: at 0.5 the web answers were held back by the CPU quota in 10% of
+    # scheduler periods (cpu.stat, 24 Dec 2026), which made the slowest answers
+    # several times slower while the server itself was over 90% idle.
+    cpus: 1.0
     logging: *logging
 
   experiment:
