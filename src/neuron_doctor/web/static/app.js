@@ -236,6 +236,15 @@ function feature(ic, title, q, text) {
 }
 
 // ---------------------------------------------------------------- subnet
+// Subnets added after the accuracy report: say so wherever their warnings show.
+function unmeasuredNote(meta) {
+  if (!meta || meta.accuracy_measured !== false) return null;
+  const days = has(meta.recorded_since) ? (Date.now() / 1000 - meta.recorded_since) / 86400 : null;
+  return el("p", { class: "notice" }, "Recorded since " + (has(meta.recorded_since) ? fmt.time(meta.recorded_since) : "recently") +
+    ". Eviction warnings on this subnet are not yet measured against real evictions: the accuracy figures cover subnets 13, 32, 61, 101 and 102." +
+    (days !== null && days < 3 ? " Time-left estimates use the registrations seen so far and settle after three days of recording." : ""));
+}
+
 async function subnetPage(netuid) {
   busy("Loading subnet " + netuid + "…");
   let line, subs;
@@ -245,6 +254,7 @@ async function subnetPage(netuid) {
     el("div", { class: "eyebrow" }, "Subnet " + netuid),
     el("h1", { class: "page" }, meta.name || "Subnet " + netuid),
     el("p", { class: "muted small" }, "Block " + line.data.block + " · " + fmt.ago(line.data.age_minutes)),
+    unmeasuredNote(meta),
     el("div", { class: "grid g4" },
       kpi(fmt.int(meta.neurons), "neurons registered"),
       kpi(line.full ? "full" : "not full", "a new registration " + (line.full ? "evicts someone" : "takes a free slot"), line.full ? "warn" : "ok"),
@@ -367,6 +377,7 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
     return;
   }
   const pick = found.find((f) => String(f.netuid) === String(netuidWanted)) || found[0];
+  const subMeta = await api("subnets").then((s) => s.find((x) => x.netuid === +pick.netuid)).catch(() => null);
   const body = el("div", {});
   const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Views" });
   const views = { diagnosis: ["Diagnosis", diagView], xray: ["Validator X-Ray", xrayView],
@@ -386,6 +397,7 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
     el("h1", { class: "page" }, "Subnet " + pick.netuid + (pick.uid === "?" ? " · earlier registration" : " · UID " + pick.uid)),
     el("div", { class: "row" }, el("span", { class: "hk" }, hotkey),
       el("a", { class: "chip", href: "#/subnet/" + pick.netuid }, "Subnet overview →")),
+    unmeasuredNote(subMeta),
     found.length > 1 ? el("p", { class: "small mt" }, "Also registered on: ", found.filter((f) => f !== pick).map((f) =>
       el("a", { class: "chip", href: "#/check/" + hotkey + "/" + f.netuid }, "SN" + f.netuid))) : null,
     tabs, body);

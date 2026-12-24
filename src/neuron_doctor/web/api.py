@@ -154,8 +154,21 @@ def create_app(
 
     @app.get("/api/subnets")
     def subnets() -> list[dict]:
-        """Monitored subnets with name, size and the age of the latest snapshot."""
-        return service.subnets(store())
+        """Monitored subnets with name, size and the age of the latest snapshot.
+
+        ``accuracy_measured`` says whether the published accuracy report covers the
+        subnet; subnets added later show their warnings as not yet measured.
+        """
+        measured = _measured_netuids()
+        return [{**s, "accuracy_measured": s["netuid"] in measured}
+                for s in service.subnets(store())]
+
+    def _measured_netuids() -> set[int]:
+        try:
+            a = json.loads(Path(accuracy_path).read_text()) if accuracy_path else {}
+        except (OSError, ValueError):
+            return set()
+        return {int(x["netuid"]) for x in a.get("subnets", []) if "netuid" in x}
 
     cache: dict[str, tuple[float, Any]] = {}
 

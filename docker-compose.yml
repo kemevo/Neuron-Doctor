@@ -120,8 +120,12 @@ services:
     container_name: neuron-doctor-prospective
     profiles: ["prospective"]
     restart: unless-stopped
+    # The five subnets of the test are named, so subnets the collector adds later
+    # (114, 44, 80 from 24 Dec 2026) never enter it.
     command: ["prospective", "run", "--db", "/data/neuron-doctor.sqlite",
-              "--out", "/data/prospective", "--every", "120"]
+              "--out", "/data/prospective", "--every", "120",
+              "--netuid", "13", "--netuid", "32", "--netuid", "61",
+              "--netuid", "101", "--netuid", "102"]
     volumes:
       - ./data:/data
     healthcheck:

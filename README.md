@@ -44,35 +44,50 @@ Telegram before a deregistration, not after.
 
 Replay runs the alert engine over recorded snapshots and checks every
 deregistration that happened: was a warning sent before it, how early, and how
-many warnings fired for hotkeys that were not evicted within 48 hours.
-Fourteen days of mainnet data (December 2026), 2-hour warning rule:
+many warnings fired for hotkeys that were not evicted within 48 hours. Every
+count is per registration, so a warning about an earlier registration of the
+same hotkey never counts. Fifteen days of mainnet data (blocks
+9,679,916-9,788,391, December 2026), 2-hour warning rule:
 
-| Subnet | Observed | Scored | Warned before (recall) | Median lead | Unneeded warnings per hotkey-week |
+| Subnet | Scored | Warned before (recall) | Median lead | Precision per alert / per incident | Unneeded per hotkey-week |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 13 | 863 | 861 | 87% | 1.3–1.7 h | 0.75 |
-| 32 | 880 | 879 | 98% | 2.0–2.3 h | 0.50 |
-| 61 | 863 | 856 | 99% | 1.7–2.0 h | 0.20 |
-| 101 | 887 | 886 | 90% | 2.0–2.3 h | 0.50 |
-| 102 | 877 | 877 | 90% | 1.0–1.3 h | 0.00 |
-| **All** | **4,370** | **4,359** | **92%** | | |
+| 13 | 879 | 86.0% | 1.3-1.7 h | 76% / 75% | 0.75 |
+| 32 | 897 | 97.2% | 1.3-1.7 h | 85% / 83% | 0.50 |
+| 61 | 900 | 98.6% | 1.7-2.0 h | 97% / 97% | 0.10 |
+| 101 | 903 | 89.8% | 1.7-2.0 h | 86% / 84% | 0.52 |
+| 102 | 895 | 89.4% | 1.0-1.3 h | 100% / 100% | 0.00 |
+| **All** | **4,474** | **92.2%** (4,126) | | **88% / 86%** | |
 
-**Scored** leaves out 11 deregistrations: 7 of neurons immune beyond the next
-snapshot and 4 seen in only one snapshot. Recall is measured on the scored
-ones. **Lead** is a range because snapshots are 20 minutes apart: from the
-first warning to the last snapshot that still had the hotkey, and to the first
-one without it.
+**Scored** leaves out 11 of 4,485 deregistrations: neurons immune beyond the
+next snapshot, or seen in only one snapshot. **Lead** is a range because
+snapshots are 20 minutes apart. **Precision per incident** counts a warning and
+its escalation to critical once. Subnet 13 is the weakest: many miners there
+earn exactly the same emission, so a small drop can move one from place 15 to
+place 4 in a single snapshot. The live numbers are on the
+[accuracy page](https://neurondoctor.mmcpro22.xyz/#/accuracy).
+
+**Prospective test.** The replay's rules were tuned on that same data, so a
+frozen copy of the engine (commit b4389eb) has been logging every warning the
+moment it is made since 23 December 2026, 23:06 UTC, into a hash-chained log,
+with no notifications. In its first 11 hours it warned 137 of 148 evictions
+(92.6%) a median 1.3 hours ahead; its precision is judged only once each
+warning's 48 hours have passed. It covers subnets 13, 32, 61, 101 and 102 only.
+
+**Early and confirmed warnings.** The live rule waits for two readings before
+a warning goes to Telegram. Since 24 December the web also shows the first
+reading as an early warning. On the same 15 days that would have warned 75.5%
+of evictions at least an hour ahead instead of 68.2%, for 18% more unneeded
+early warnings, which is why they stay off Telegram by default. Five rules were
+compared this way: [docs/shadow-strategies.md](docs/shadow-strategies.md).
 
 **What the audit found.** An earlier version left 528 deregistrations out as
 "still immune". `neuron-doctor audit-evictions` showed that 521 of them were
 neurons whose immunity ran out between two snapshots and which were evicted
-within minutes, at the front of the line. Neuron Doctor now warns before
-immunity ends when a neuron would then be near the front, and it caught 99.6%
-of those 521 in replay. Only 7 evictions of still-immune neurons remain, all on
-subnet 61.
+within minutes. Neuron Doctor now warns before immunity ends when a neuron
+would then be near the front of the line.
 
-Targets were at least 80% warned and under one unneeded warning per hotkey per
-week. How the numbers are computed, and how other thresholds compare, is in
-[docs/accuracy.md](docs/accuracy.md).
+Subnets 114, 44 and 80 are recorded from 24 December 2026 and are not in these
+figures yet. How everything is computed: [docs/accuracy.md](docs/accuracy.md).
 
 ## Demo
 
@@ -170,23 +185,28 @@ each with its evidence and a confidence:
 | Re-registered | its registration block changed |
 | Lowest emission while not immune | the next registrations evict it |
 
-## Compared with Taostats
+## How it differs from other tools
 
-[Taostats Pro Mining](https://taostats.io/docs/understanding-taostats/taostats-pro/taostats-pro-mining)
-already tracks a coldkey's miners across subnets, shows a "danger zone" of
-miners close to deregistration, immune counts, deregistered hotkeys and
-earnings. Its documentation (read 23 December 2026) does not describe alerts,
-a time estimate, or why a miner is at risk. Neuron Doctor's part:
+Read from each project's public page and repository on 24 December 2026; none
+of their code was run, and their own claims are marked as such.
 
-| | Taostats Pro Mining | Neuron Doctor |
-| --- | --- | --- |
-| Miners near deregistration | yes (danger zone) | yes, with place in line |
-| Immunity | yes | yes, blocks left |
-| Time left before eviction | not documented | estimate from the registration rate |
-| Why earnings dropped, with evidence | not documented | root-cause analysis |
-| Alert before deregistration | not documented | Telegram |
-| Accuracy measured on past evictions | not documented | replay, published above |
-| Open source, self-hosted, no account | no | yes |
+| | Neuron Doctor | Yuma Replay | bittensor-exporter | KappaTrace | Taostats Pro Mining |
+| --- | --- | --- | --- | --- | --- |
+| Why earnings dropped | ranked causes with on-chain evidence | re-runs the chain's consensus code (strongest here) | not its aim | splits the change into weight, stake and clipping | not documented |
+| Place in the eviction line | yes, with time left | yes, for miners earning nothing | not seen | not seen | "danger zone" list |
+| Warning before deregistration | yes, measured (above) | not seen | generic alert rules, no eviction estimate | not seen | not documented |
+| Accuracy measured on real evictions | yes, plus a frozen prospective test | its own test of causes on 49 drops | not seen | not seen | not documented |
+| Coverage | 8 subnets recorded, 5 measured; any hotkey on them | 74 subnets (its own claim) | any subnet, self-hosted | 4 ready examples | all subnets |
+| Install | live site, Docker, pip from source | one command | ready image, Kubernetes | repository | hosted, account |
+| For AI agents | read-only MCP server | not seen | not seen | not seen | not documented |
+
+"Not seen" means the public page and repository did not show it, not that it
+cannot exist.
+
+Where others are ahead: Yuma Replay proves a cause by recomputing consensus,
+bittensor-exporter ships far more metrics and alert rules, and both install in
+one command. Neuron Doctor's part is the warning before the eviction, measured
+against what really happened.
 
 ## Development
 

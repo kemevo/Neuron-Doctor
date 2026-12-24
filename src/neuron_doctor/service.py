@@ -95,9 +95,12 @@ def subnets(store: Store) -> list[dict[str, Any]]:
         snap = store.latest(n)
         if snap is None:
             continue
+        first = store.blocks(n)[:1]
+        first_snap = store.load(n, first[0]) if first else None
         out.append({"netuid": n, "name": snap.name, "neurons": len(snap.neurons),
                     "full": snap.is_full, **_freshness(snap, store),
-                    "coverage_24h": _coverage(store, snap)})
+                    "coverage_24h": _coverage(store, snap),
+                    "recorded_since": first_snap.collected_at if first_snap else None})
     return out
 
 

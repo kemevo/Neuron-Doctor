@@ -219,3 +219,10 @@ def test_versioned_paths_and_evidence_types(client):
     d = c.get(f"/api/v1/diagnosis/{sim.netuid}/{hk}").json()
     types = {e["evidence_type"] for cause in d["causes"] for e in cause["evidence"]}
     assert types and types <= {"on-chain", "calculated", "estimated"}
+
+
+def test_subnets_say_whether_the_accuracy_report_covers_them(client):
+    c, sim, _ = client
+    s = c.get("/api/subnets").json()[0]
+    assert s["accuracy_measured"] is False  # the fixture's report has no subnets
+    assert s["recorded_since"] is not None
