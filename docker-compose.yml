@@ -148,8 +148,9 @@ services:
     container_name: neuron-doctor-tunnel
     profiles: ["web"]
     restart: unless-stopped
-    # http2 over TCP: on this server the QUIC (UDP) connections answered with
-    # 0.2-4 s of jitter even for a static file (measured 24 Dec 2026).
+    # http2 over TCP: the QUIC connections dropped with "no recent network
+    # activity" on 24 Dec 2026. (Request times of 0.2-4 s through the tunnel come
+    # from this server's network, ping jitter up to 150 ms, not from the protocol.)
     command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
