@@ -850,6 +850,36 @@ def strategies_cmd(
     console.print(f"wrote {out}")
 
 
+@app.command("rca-accuracy")
+def rca_accuracy_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    netuid: list[int] = typer.Option(None, help="Subnet(s); default: all in the database."),
+    out: Path = typer.Option(..., help="JSON file for the results."),
+    events: bool = typer.Option(False, help="Include every event, not only the summary."),
+) -> None:
+    """How often root cause analysis names the reason a miner's emission dropped."""
+    import datetime as _dt
+    import os
+
+    from . import rca_eval
+
+    results, all_events = [], []
+    with Store(db, read_only=True) as store:
+        for n in netuid or store.netuids():
+            r = rca_eval.evaluate(store, n)
+            all_events += r["events"]
+            s = r["summary"]
+            console.print(f"netuid {n}: {s['events']} drops, named {s['answered']}, "
+                          f"right {s['right_when_answered']}")
+            results.append({"netuid": n, **s, **({"events_list": r["events"]} if events else {})})
+    data = {"generated_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "engine_commit": os.environ.get("NEURON_DOCTOR_COMMIT"),
+            "method": rca_eval.__doc__, "totals": rca_eval.summarise(all_events),
+            "subnets": results}
+    out.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    console.print(f"wrote {out}")
+
+
 @app.command("web")
 def web_cmd(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data (read-only)."),
