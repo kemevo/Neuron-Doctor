@@ -87,6 +87,28 @@ services:
     cpus: 0.5
     logging: *logging
 
+  experiment:
+    # Experimental collection: subnets 13 and 102 every 25 blocks for 7 days into
+    # data/experiment/, no alerts. Stops itself (and is not restarted) when the
+    # time is up, when the main collector records a failed read, or on rate limits.
+    image: neuron-doctor:local
+    container_name: neuron-doctor-experiment
+    profiles: ["experiment"]
+    restart: on-failure
+    command: ["experiment", "--config", "/config/experiment.yaml",
+              "--main-db", "/data/neuron-doctor.sqlite",
+              "--state", "/data/experiment/state.json", "--days", "7"]
+    volumes:
+      - ./data:/data
+      - ./deploy/experiment.yaml:/config/experiment.yaml:ro
+    healthcheck:
+      disable: true
+    mem_limit: 384m
+    cpus: 0.3
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
   prospective:
     # Prospective validation: a frozen copy of the engine follows new snapshots and
     # logs every eviction warning when it is made (data/prospective/log.jsonl). It

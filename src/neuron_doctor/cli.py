@@ -728,6 +728,47 @@ def export_replay(
     console.print(f"wrote {len(data['frames'])} frames and {len(data['alerts'])} alerts to {out}")
 
 
+@app.command("experiment")
+def experiment_cmd(
+    config: Path = typer.Option(..., "--config", "-c", help="Experiment config (its own db)."),
+    main_db: Path = typer.Option("/data/neuron-doctor.sqlite", help="Main collector's database."),
+    state: Path = typer.Option(..., help="State file: start time and why it stopped."),
+    days: float = typer.Option(7.0, help="Stop after this many days from the first start."),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+) -> None:
+    """Time-boxed extra collection that stops on main-collector errors or rate limits."""
+    from .collector import Collector
+    from .experiment import Guard
+
+    _setup_logging(verbose)
+    cfg = _config(config)
+    if cfg.watch or cfg.telegram.enabled or cfg.metrics.enabled:
+        console.print("[red]the experiment config must have no watch list, Telegram or "
+                      "metrics: it sends nothing[/red]")
+        raise typer.Exit(2)
+    if Path(cfg.db_path).resolve() == main_db.resolve():
+        console.print("[red]the experiment needs its own database[/red]")
+        raise typer.Exit(2)
+    guard = Guard(state, str(main_db), days)
+    if guard.finished:
+        console.print(f"experiment already stopped: {guard.finished}")
+        raise typer.Exit(0)
+    store = Store(cfg.db_path)
+    collector: Collector | None = None
+
+    def on_cycle(results):
+        why = guard.check(results, collector.consecutive_failures)
+        if why:
+            console.print(f"experiment stopping: {why}")
+            collector.stop()
+
+    collector = Collector(_source(cfg), store, cfg.all_netuids,
+                          interval_blocks=cfg.collect.interval_blocks,
+                          with_weights=cfg.collect.with_weights,
+                          heartbeat_path=cfg.heartbeat_path, on_cycle=on_cycle)
+    collector.run()
+
+
 @app.command("strategies")
 def strategies_cmd(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
