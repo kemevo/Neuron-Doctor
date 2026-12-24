@@ -35,8 +35,8 @@ minutes; the snapshot interval is 20 minutes, so leads come in steps of 20.
 | Telegram messages (15 days, every miner) | 11,366 | 13,027 | 11,366 | 11,779 | 11,827 |
 
 C's detection columns are its preliminary tier; its confirmed tier is A. With
-preliminary warnings also sent to Telegram, C's load rises by about 45% on
-each subnet (for example 2,660 to 3,828 on subnet 13).
+preliminary warnings also sent to Telegram, C's load rises by 44-61% per
+subnet (for example 2,660 to 3,828 on subnet 13).
 
 ## Per subnet
 
@@ -91,5 +91,5 @@ To measure the benefit, a separate experimental collector would record
 subnets 13 and 102 (most late cases) every 25 blocks for 7 days into its own
 database, with no alerts, then replay A with and without a 25-block follow-up
 on that data. That adds about 24 reads an hour to today's 15 (2.6 times the
-read volume) and a second database of roughly the main one's size for those
-two subnets.
+read volume) and a second database of about twice the space those two subnets
+take in the main one today (four times the snapshots, for half the days).
