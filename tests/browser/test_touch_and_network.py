@@ -38,7 +38,7 @@ def test_slow_connection(open_page):
     cdp.send("Network.emulateNetworkConditions", {"offline": False, "latency": 400,
              "downloadThroughput": 50_000, "uploadThroughput": 25_000})
     goto(page, "/#/tour")
-    page.wait_for_selector(".tour", 60000)
+    page.wait_for_selector(".tour", timeout=60000)
     text = page.locator(".tour").inner_text()
     if not re.search(r"Loading|1 / 7", text):
         finding("medium", "slow connection", f"tour panel shows neither loading nor step 1: {text[:80]}")

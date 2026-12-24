@@ -1291,6 +1291,8 @@ function prospectiveBlock(p) {
 
 // Root cause analysis checked against what happened after each diagnosis.
 function rcaBlock(r) {
+  if (r && r.available === false) return [el("h2", {}, "Why earnings dropped: does the named cause hold up?"),
+    el("p", { class: "muted" }, "No result has been published yet for this check.")];
   if (!r || !r.totals) return null;
   const t = r.totals;
   const names = { subnet: "whole subnet dropped", validators_stopped: "validators stopped weighting it", share_fell: "other miners score higher" };

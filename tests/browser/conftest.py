@@ -44,7 +44,8 @@ TIMINGS: dict[str, float] = {}
 # Cloudflare also injects an inline bot-detection script (challenge-platform) for
 # headless browsers, which the CSP blocks too; test_pages checks that every inline
 # script on the page is Cloudflare's.
-IGNORED_CONSOLE = re.compile(r"cloudflareinsights|beacon\.min\.js|Refused to execute inline script")
+IGNORED_CONSOLE = re.compile(r"cloudflareinsights|beacon\.min\.js|Refused to execute inline script|"
+                             r"Refused to execute a script because its hash")
 
 
 def cases():
@@ -135,7 +136,8 @@ def page_checks(page, where: str) -> list[str]:
 
 def shot(page, name: str) -> None:
     (OUT / "shots").mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=str(OUT / "shots" / f"{name}.png"))
+    # caret="initial": hiding the caret injects a stylesheet, which the CSP refuses in WebKit.
+    page.screenshot(path=str(OUT / "shots" / f"{name}.png"), caret="initial")
 
 
 @pytest.fixture(scope="session")

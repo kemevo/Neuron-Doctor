@@ -444,7 +444,12 @@ def create_app(
         """How often root cause analysis names the reason for a miner's emission drop,
         against a weight-level attribution of each drop (summary only)."""
         path = str(Path(accuracy_path).parent / "rca-accuracy.json") if accuracy_path else None
+        if not path or not Path(path).exists():
+            # Not an error: the measurement has not been run yet. A 404 here showed up
+            # as a failed request in every browser that opened the accuracy page.
+            return {"available": False, "message": "No root cause accuracy result yet."}
         data = static_json(path, "root cause accuracy report")
+        data["available"] = True
         for s in data.get("subnets", []):
             s.pop("events_list", None)
         return data

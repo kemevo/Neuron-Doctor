@@ -230,7 +230,8 @@ def test_subnets_say_whether_the_accuracy_report_covers_them(client):
 
 def test_rca_accuracy_is_served_without_the_event_list(client, tmp_path):
     c, _, _ = client
-    assert c.get("/api/rca-accuracy").status_code == 404
+    empty = c.get("/api/rca-accuracy")
+    assert empty.status_code == 200 and empty.json()["available"] is False
     (tmp_path / "rca-accuracy.json").write_text(json.dumps(
         {"totals": {"events": 2}, "subnets": [{"netuid": 1, "events_list": [{"x": 1}]}]}))
     r = c.get("/api/rca-accuracy").json()
