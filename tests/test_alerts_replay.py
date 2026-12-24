@@ -197,3 +197,13 @@ def test_a_deregistered_hotkey_gets_no_immunity_message():
     gone = Finding("NOT_REGISTERED", "critical", "Hotkey is not registered", {})
     out = eng.evaluate(HealthReport(102, "5hk", 3, "miner", None, [gone], {}), 0)
     assert all(a.code != "IMMUNITY_ENDING" for a in out)
+
+
+def test_info_findings_never_alert():
+    from neuron_doctor.health import INFO
+
+    eng = AlertEngine()
+    alerts = []
+    for i in range(4):
+        alerts += eng.evaluate(report(["NEW_MINER_NO_INCENTIVE_YET"], i, INFO), 0)
+    assert alerts == []

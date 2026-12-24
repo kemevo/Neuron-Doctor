@@ -23,6 +23,10 @@ EVICTION_WARN_FRACTION = 0.02  # ... or in the bottom 2% of candidates
 EVICTION_WARN_HOURS = 2.0  # ... or expected to be evicted within this many hours (tuned by replay)
 EVICTION_CRITICAL_HOURS = 1.0
 LOW_INCENTIVE_RATIO = 0.25  # incentive below 25% of the miner median
+# A miner earns nothing until validators include it in their weights, which on
+# watched subnets took up to about 1.5 h (sn13, 24 Dec 2026: 88 min). Within this
+# many blocks of registering, zero incentive is a note, not an alert.
+NEW_MINER_GRACE_BLOCKS = 750  # 2.5 h at 12 s a block
 DEFAULT_ACTIVITY_CUTOFF = 5000  # blocks; used when the subnet does not report one
 STALE_WEIGHTS_FRACTION = 0.5  # warn at half the activity cutoff
 VTRUST_GAP = 0.2  # warn when VTrust is this far below the validator median
@@ -255,7 +259,24 @@ def check(
         incentives = [m.incentive for m in miners]
         med = _median(incentives)
         metrics["miner_median_incentive"] = med
-        if n.incentive == 0 and med > 0:
+        age = snap.block - n.block_at_registration if n.block_at_registration else None
+        if n.incentive == 0 and med > 0 and age is not None and 0 <= age < NEW_MINER_GRACE_BLOCKS:
+            minutes = round(age * BLOCK_SECONDS / 60)
+            findings.append(
+                Finding(
+                    "NEW_MINER_NO_INCENTIVE_YET",
+                    INFO,
+                    f"Registered {minutes} min ago: no incentive yet, which is normal at first",
+                    {"block": snap.block, "incentive": 0.0, "miner_median": round(med, 6),
+                     "blocks_since_registration": age,
+                     "grace_blocks": NEW_MINER_GRACE_BLOCKS},
+                    "A new miner earns nothing until validators include it in their weights, "
+                    "which usually takes one or two weight-setting rounds. If it still earns "
+                    "nothing 2.5 hours after registering, check that it is running, reachable "
+                    "and on the subnet's current code version.",
+                )
+            )
+        elif n.incentive == 0 and med > 0:
             findings.append(
                 Finding(
                     "ZERO_INCENTIVE",

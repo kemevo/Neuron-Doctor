@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .health import CRITICAL, Finding, HealthReport
+from .health import CRITICAL, INFO, Finding, HealthReport
 from .models import SubnetSnapshot
 
 SUBNET_WIDE_CODES = {"ZERO_INCENTIVE", "LOW_INCENTIVE", "NO_VALIDATOR_WEIGHTS"}
@@ -156,7 +156,9 @@ class AlertEngine:
         key = (report.netuid, report.hotkey)
         st = self._state.setdefault(key, _State())
         suppressed = set(suppressed)
-        present = {f.code: f for f in report.findings if f.code not in suppressed}
+        # Info findings are notes for the web page and the API, never alerts.
+        present = {f.code: f for f in report.findings
+                   if f.code not in suppressed and f.severity != INFO}
         out: list[Alert] = []
 
         for code, finding in present.items():

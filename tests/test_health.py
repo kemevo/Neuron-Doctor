@@ -108,3 +108,37 @@ def test_no_immunity_end_warning_for_a_well_earning_neuron():
     me = max((n for n in snap.neurons if not n.validator_permit), key=lambda n: n.emission_rao)
     me.block_at_registration = snap.block - 700 + 300
     assert "EVICTION_RISK" not in codes(check(snap, me.hotkey))
+
+
+def _fresh_zero(age_blocks):
+    """A top miner made to look newly registered (age_blocks ago) with no incentive yet."""
+    sim = SimulatedSubnet(seed=11)
+    sim.set_quality(20, 5.0)
+    sim.advance(1000)
+    snap = sim.snapshot()
+    n = snap.by_hotkey(sim.hotkey_of(20))
+    n.incentive = 0.0
+    n.block_at_registration = snap.block - age_blocks
+    return snap, n.hotkey
+
+
+def test_new_miner_with_no_incentive_yet_gets_a_note_not_an_alert():
+    from neuron_doctor.health import INFO, NEW_MINER_GRACE_BLOCKS
+
+    snap, hk = _fresh_zero(140)  # about 28 minutes, as sn13-mid-miner on 24 Dec 2026
+    report = check(snap, hk, role="miner")
+    assert "ZERO_INCENTIVE" not in codes(report)
+    note = next(f for f in report.findings if f.code == "NEW_MINER_NO_INCENTIVE_YET")
+    assert note.severity == INFO and note.evidence["blocks_since_registration"] == 140
+    assert note.evidence["grace_blocks"] == NEW_MINER_GRACE_BLOCKS
+    assert "28 min" in note.title and "2.5 hours" in note.suggestion
+
+
+def test_zero_incentive_after_the_grace_period_is_critical_again():
+    from neuron_doctor.health import NEW_MINER_GRACE_BLOCKS
+
+    snap, hk = _fresh_zero(NEW_MINER_GRACE_BLOCKS)
+    report = check(snap, hk, role="miner")
+    assert "NEW_MINER_NO_INCENTIVE_YET" not in codes(report)
+    zero = next(f for f in report.findings if f.code == "ZERO_INCENTIVE")
+    assert zero.severity == CRITICAL
