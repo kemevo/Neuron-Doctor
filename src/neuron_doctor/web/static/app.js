@@ -822,7 +822,7 @@ function rankLines(s) {
   const n = Math.max(...rows.map((x) => x.candidates || 1), 2);
   // A narrower drawing on phones keeps the labels at a readable size when it is scaled down.
   const narrow = window.innerWidth < 600;
-  const W = narrow ? 380 : 560, L = narrow ? 96 : 118, R = narrow ? 36 : 54, rowH = 30, T = 22, H = T + rows.length * rowH + 8;
+  const W = narrow ? 390 : 560, L = narrow ? 116 : 118, R = narrow ? 36 : 54, rowH = 30, T = 22, H = T + rows.length * rowH + 8;
   const x = (r) => L + (Math.log(r) / Math.log(n)) * (W - L - R);
   const g = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img",
     "aria-label": "Place in the eviction line for each emission scenario" });
