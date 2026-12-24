@@ -1106,6 +1106,8 @@ async function statusPage() {
 // ---------------------------------------------------------------- explore
 // Every feature with a real example, opened in the existing views. Nothing here
 // computes anything new: the examples come from /api/explore.
+function wrapped(block) { block.classList.add("wrap"); return block; }
+
 async function explorePage() {
   busy("Picking live examples…");
   let ex, subs, acc;
@@ -1162,9 +1164,9 @@ async function explorePage() {
     el("p", { class: "muted" }, "The same answers outside the browser, from this site's public API. Read-only; nothing to set up but uv."),
     el("div", { class: "grid g2" },
       el("div", { class: "card" }, el("b", {}, "Command line"),
-        copyBlock("uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask " + (crit ? crit.hotkey : "<hotkey>"))),
+        wrapped(copyBlock("uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask " + (crit ? crit.hotkey : "<hotkey>")))),
       el("div", { class: "card" }, el("b", {}, "AI agents (MCP)"),
-        copyBlock('{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [\n  "--from", "neuron-doctor[mcp] @ git+https://github.com/kemevo/Neuron-Doctor",\n  "neuron-doctor", "mcp"]}}}'))),
+        wrapped(copyBlock('{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [\n  "--from", "neuron-doctor[mcp] @ git+https://github.com/kemevo/Neuron-Doctor",\n  "neuron-doctor", "mcp"]}}}')))),
     el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "#/api" }, "API reference"),
       el("a", { class: "btn ghost small", href: "#/integrations" }, "Telegram, Prometheus, Grafana")),
     el("p", { class: "small faint mt" }, crit ? "Examples " + ago(crit) + "." : ""));

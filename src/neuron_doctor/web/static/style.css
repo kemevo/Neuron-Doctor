@@ -267,4 +267,6 @@ td .mono, td a { white-space: nowrap; }
 .hk-input { flex: 1; min-width: 260px; max-width: 560px; font: 13px var(--mono); padding: 9px 12px;
   border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); }
 .feature > .btn { align-self: flex-start; margin-top: auto; }
-.feature .mono { word-break: break-all; }
+.feature .mono { overflow-wrap: anywhere; }
+.code pre { padding-right: 76px; overflow-x: auto; }
+.code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
