@@ -427,6 +427,12 @@ function riskTag(r, riskText, riskSev) {
   return tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk]);
 }
 
+// An evidence value as people read it: an empty value from the chain is "none", not "null".
+function evValue(v) {
+  if (v === null || v === undefined || v === "") return "none";
+  if (typeof v === "number" && !Number.isFinite(v)) return "n/a";
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
 const etypeHelp = { "on-chain": "Read from the chain as stored at that block", calculated: "Worked out exactly from on-chain values",
   estimated: "A projection from recent history; it can turn out differently" };
 
@@ -496,7 +502,7 @@ async function diagView(netuid, hotkey, block) {
       el("div", { class: "row spread" }, el("span", { class: "t" }, c.title),
         tag(c.confidence + " confidence", c.confidence === "high" ? "critical" : c.confidence === "medium" ? "warn" : "info")),
       el("p", { class: "muted mt0" }, c.explanation),
-      el("div", { class: "ev" }, c.evidence.map((e) => el("span", {}, e.what + ": ", el("b", {}, String(e.value)),
+      el("div", { class: "ev" }, c.evidence.map((e) => el("span", {}, e.what + ": ", el("b", {}, evValue(e.value)),
         has(e.reference) ? " (" + (e.reference_kind || "compared with") + ": " + e.reference + ")" : "", " · block " + e.block,
         e.evidence_type ? el("i", { class: "etype " + e.evidence_type, title: etypeHelp[e.evidence_type] || "" }, " " + e.evidence_type) : null))),
       el("div", { class: "fix" }, el("b", {}, "Next step: "), c.fix)));
@@ -505,7 +511,7 @@ async function diagView(netuid, hotkey, block) {
   for (const f of d.findings) {
     append(det, el("div", { class: "finding" },
       el("div", { class: "row" }, tag(f.severity, f.severity), el("b", {}, f.title)),
-      el("div", { class: "ev" }, Object.entries(f.evidence).map(([k, v]) => el("span", {}, k + " ", el("b", {}, String(v))))),
+      el("div", { class: "ev" }, Object.entries(f.evidence).map(([k, v]) => el("span", {}, k + " ", el("b", {}, evValue(v))))),
       f.suggestion ? el("div", { class: "small muted" }, f.suggestion) : null));
   }
   if (!d.findings.length) append(det, el("p", { class: "ok" }, "No problems found."));

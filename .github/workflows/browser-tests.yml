@@ -1,0 +1,40 @@
+name: browser-tests
+# Manual only: Playwright against the live site on emulated phone, tablet and desktop
+# screens, light and dark theme. Reads the public site and paces itself under its
+# rate limit. Runs on GitHub's free runners for this public repository.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Site to test
+        default: https://neurondoctor.mmcpro22.xyz
+      browsers:
+        description: Comma-separated (chromium, webkit)
+        default: chromium,webkit
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "playwright==1.49.1" pytest
+      - run: python -m playwright install --with-deps chromium webkit
+      - name: Run browser tests
+        env:
+          ND_BROWSER_BASE_URL: ${{ inputs.base_url }}
+          ND_BROWSERS: ${{ inputs.browsers }}
+          ND_BROWSER_OUT: browser-report
+        run: pytest tests/browser -p no:cacheprovider -o addopts="" -rA --maxfail=1000
+      - if: always()
+        run: cat browser-report/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-report
+          path: browser-report
+          retention-days: 14
