@@ -348,6 +348,15 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
                     "missing_block": block}
         return {"error": f"no recorded data for subnet {netuid}"}
     history = store.sample(netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)
+    if snap.by_hotkey(hotkey) is None:
+        # Sampled history is coarse; add the exact last snapshot it was seen in and
+        # the one after, so "last seen" and "gone by" are the real blocks.
+        seen = store.last_seen(netuid, hotkey, snap.block)
+        if seen is not None:
+            have = {s.block for s in history}
+            history = history + [s for b in seen if b is not None and b not in have
+                                 for s in [store.load(netuid, b)] if s is not None]
+            history.sort(key=lambda s: s.block)
     # The same registration rate as the subnet page, the simulator and the portfolio.
     d = diagnose(snap, hotkey, history, rate=store.registrations_per_day(netuid, snap.block))
     h = d.health

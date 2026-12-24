@@ -311,6 +311,19 @@ class Store:
             "AND n.block_at_registration > ? AND n.block_at_registration <= ? "
             "ORDER BY n.block_at_registration", (netuid, start, end))]
 
+    def last_seen(self, netuid: int, hotkey: str, at_or_before: int) -> tuple[int, int] | None:
+        """Last snapshot block with ``hotkey`` registered, and the next snapshot block."""
+        seen = self._conn.execute(
+            "SELECT MAX(s.block) FROM neurons n JOIN snapshots s ON s.id = n.snapshot_id "
+            "WHERE s.netuid = ? AND n.hotkey = ? AND s.block <= ?",
+            (netuid, hotkey, at_or_before)).fetchone()[0]
+        if seen is None:
+            return None
+        nxt = self._conn.execute(
+            "SELECT MIN(block) FROM snapshots WHERE netuid = ? AND block > ?",
+            (netuid, seen)).fetchone()[0]
+        return seen, nxt
+
     def latest_block(self, netuid: int) -> int | None:
         return self._conn.execute(
             "SELECT MAX(block) FROM snapshots WHERE netuid = ?", (netuid,)

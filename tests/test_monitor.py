@@ -116,3 +116,9 @@ def test_an_evicted_target_is_called_evicted_without_a_health_line(tmp_path):
     d = service.diagnosis(store, sim.netuid, hk)
     assert d["registered"] is False and d["eviction_risk"]["level"] == "evicted"
     assert d["headline"].startswith("Evicted:")
+    # The diagnosis names the exact last snapshot it was seen in, not a sampled one.
+    with Store(tmp_path / "db.sqlite") as st:
+        blocks = st.blocks(sim.netuid)
+        seen = max(b for b in blocks if st.load(sim.netuid, b).by_hotkey(hk) is not None)
+        nxt = min(b for b in blocks if b > seen)
+    assert d["headline"] == f"Evicted: last seen registered at block {seen}, gone by block {nxt}"

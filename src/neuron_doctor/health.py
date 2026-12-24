@@ -144,10 +144,11 @@ def check(
         if last_seen is not None:
             # Seen registered in an earlier snapshot and gone now: on Bittensor that
             # means a new registration took its UID.
+            gone_by = min((s.block for s in history if s.block > last_seen), default=snap.block)
             finding = Finding(
                 "NOT_REGISTERED", CRITICAL,
-                f"Evicted: last seen registered at block {last_seen}, gone by block {snap.block}",
-                {"block": snap.block, "last_seen_block": last_seen},
+                f"Evicted: last seen registered at block {last_seen}, gone by block {gone_by}",
+                {"block": snap.block, "last_seen_block": last_seen, "gone_by_block": gone_by},
                 "A new registration took its UID. Register again only after fixing why "
                 "its emission was the lowest, or it will be evicted again once immunity ends.",
             )
