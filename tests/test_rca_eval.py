@@ -1,53 +1,68 @@
 from neuron_doctor.fake import SimulatedSubnet
-from neuron_doctor.rca_eval import evaluate, summarise
+from neuron_doctor.rca_eval import evaluate, summarise, verdict
 from neuron_doctor.store import Store
 
+BEFORE = {"emission": 100.0, "validators": 10, "share": 0.01}
 
-def _record(tmp_path, change):
+
+def _later(n, emission, validators, share):
+    return [{"emission": emission, "validators": validators, "share": share, "axon": True}
+            for _ in range(n)]
+
+
+def test_verdicts_use_only_what_came_after():
+    assert verdict("subnet", BEFORE, _later(5, 50, 10, 0.009)) == "holds"
+    assert verdict("subnet", BEFORE, _later(5, 50, 10, 0.004)) == "contradicted"
+    assert verdict("validators_stopped", BEFORE, _later(5, 10, 2, 0.001)) == "holds"
+    assert verdict("validators_stopped", BEFORE, _later(5, 95, 2, 0.01)) == "contradicted"
+    assert verdict("share_fell", BEFORE, _later(5, 60, 10, 0.006)) == "holds"
+    assert verdict("share_fell", BEFORE, _later(5, 60, 3, 0.006)) == "contradicted"
+    assert verdict("share_fell", BEFORE, _later(2, 60, 10, 0.006)) == "cannot_tell"
+
+
+def test_a_miner_nobody_weights_any_more_holds_up_later(tmp_path):
     sim = SimulatedSubnet(seed=3, registrations_every=10**7, max_uids=24)
     path = tmp_path / "db.sqlite"
+    hk = None
     with Store(path) as store:
-        for i in range(260):
+        for i in range(320):
             if i == 200:
-                change(sim)
+                hk = sim.make_dark(10, sim.block)
             store.save(sim.snapshot())
             sim.advance(100)
-    return path, sim
-
-
-def test_a_miner_nobody_weights_any_more_is_validators_stopped(tmp_path):
-    hk = {}
-    path, sim = _record(tmp_path, lambda s: hk.setdefault("hk", s.make_dark(10, s.block)))
-    with Store(path, read_only=True) as store:
-        out = evaluate(store, sim.netuid)
-    ev = [e for e in out["events"] if e["hotkey"] == hk["hk"]]
-    assert len(ev) == 1  # one event per drop, not one per snapshot while it lasts
-    assert ev[0]["reference"] == "validators_stopped"
-    assert ev[0]["answer"] == "validators_stopped"
-    assert out["summary"]["right_when_answered"] == 1.0
-
-
-def test_a_lower_score_from_the_same_validators_is_share_fell(tmp_path):
-    path, sim = _record(tmp_path, lambda s: s.set_quality(11, 0.2 * s._slots[11].quality))
-    hk = sim.hotkey_of(11)
     with Store(path, read_only=True) as store:
         out = evaluate(store, sim.netuid)
     ev = [e for e in out["events"] if e["hotkey"] == hk]
-    assert ev and ev[0]["reference"] == "share_fell"
-    assert ev[0]["detail"]["stopped_share_of_lost_support"] == 0
+    assert len(ev) == 1  # one event per drop, not one per snapshot while it lasts
+    assert ev[0]["answer"] == "validators_stopped"
+    assert ev[0]["verdict"] == "holds"
+    assert all(x["block"] > ev[0]["block"] for x in ev[0]["later"])  # never the same data
+
+
+def test_events_still_in_their_window_are_not_scored(tmp_path):
+    sim = SimulatedSubnet(seed=3, registrations_every=10**7, max_uids=24)
+    path = tmp_path / "db.sqlite"
+    with Store(path) as store:
+        for i in range(205):
+            if i == 200:
+                sim.make_dark(10, sim.block)
+            store.save(sim.snapshot())
+            sim.advance(100)
+    with Store(path, read_only=True) as store:
+        out = evaluate(store, sim.netuid)
+    assert out["pending"] >= 1 and not out["events"]
 
 
 def test_summary_counts_add_up():
     events = [
-        {"answer": "share_fell", "reference": "share_fell", "top": "OUTPERFORMED",
-         "detail": {}},
-        {"answer": None, "reference": "share_fell", "top": None, "detail": {}},
-        {"answer": "subnet", "reference": "validators_stopped",
-         "top": "LOWEST_EMISSION_NOT_IMMUNE", "detail": {}},
+        {"answer": "share_fell", "verdict": "holds", "top": "OUTPERFORMED"},
+        {"answer": None, "verdict": None, "top": None},
+        {"answer": "subnet", "verdict": "contradicted", "top": "LOWEST_EMISSION_NOT_IMMUNE"},
+        {"answer": "subnet", "verdict": "cannot_tell", "top": "SUBNET_WIDE_DROP"},
     ]
     s = summarise(events)
-    assert (s["events"], s["answered"], s["coverage"]) == (3, 2, 0.667)
-    assert s["right_when_answered"] == 0.5 and s["right_of_all"] == 0.333
-    assert s["majority_reference"] == "share_fell" and s["majority_baseline"] == 0.667
-    assert s["confusion"]["share_fell"]["none"] == 1
-    assert s["eviction_cause_listed_first"] == 0.333
+    assert (s["events"], s["named"], s["no_cause_named"]) == (4, 3, 1)
+    assert (s["holds"], s["contradicted"], s["cannot_tell"]) == (1, 1, 1)
+    assert s["holds_of_checkable"] == 0.5
+    assert s["per_cause"]["subnet"] == {"holds": 0, "contradicted": 1, "cannot_tell": 1,
+                                        "named": 2}

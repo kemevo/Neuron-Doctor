@@ -1135,34 +1135,33 @@ function prospectiveBlock(p) {
         "median warning lead, counted from when each warning was written" +
         (p.writing_delay_minutes ? " (written a median " + p.writing_delay_minutes.median + " min after its snapshot)" : "")),
       kpi(p.log_intact ? "intact" : "broken", "hash chain of the log (" + fmt.int(p.log_records) + " records)" + (gaps ? ", " + gaps + " collector gaps" : ""), p.log_intact ? "ok" : "critical")),
+    el("p", { class: "small muted" }, "A warning counts only if it was written before the eviction happened (each eviction is timed by the block the next neuron registered at). " +
+      fmt.int(p.warnings_written_after_the_eviction || 0) + " evictions had warnings that were written only afterwards, during the recorder's warm-up, and count as missed."),
     el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "/api/prospective", download: "neuron-doctor-prospective.json" }, "Download the score"),
       commit ? el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/tree/" + p.engine_commit, rel: "noopener" }, "Frozen rules on GitHub") : null)];
 }
 
-// Root cause analysis against a weight-level attribution of each drop.
+// Root cause analysis checked against what happened after each diagnosis.
 function rcaBlock(r) {
   if (!r || !r.totals) return null;
   const t = r.totals;
-  const names = { subnet: "whole subnet dropped", validators_stopped: "validators stopped weighting it", share_fell: "smaller share from the same validators" };
-  const pc = t.per_class || {};
-  return [el("h2", {}, "Why earnings dropped: is the named cause right?"),
-    el("p", { class: "muted" }, "Every time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run as the site would run it, and its first " +
-      "drop cause compared with a separate calculation on the same snapshots: how much of the drop the subnet's total explains, and how much of the miner's lost " +
-      "stake-weighted support came from validators that stopped weighting it. Both read the same chain data, so this checks that the analysis names the reason " +
-      "the weights point to, not what the operator knew."),
+  const names = { subnet: "whole subnet dropped", validators_stopped: "validators stopped weighting it", share_fell: "other miners score higher" };
+  const pc = t.per_cause || {};
+  return [el("h2", {}, "Why earnings dropped: does the named cause hold up?"),
+    el("p", { class: "muted" }, "Each time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run as the site would have run it then. " +
+      "Its cause is then checked only against the " + (t.future_hours || 12) + " hours of snapshots after it, which the diagnosis never saw: each cause implies " +
+      "something about what comes next, and the later data shows it, contradicts it, or cannot tell. This is not the operator's own account of what went wrong."),
     el("div", { class: "grid g4" },
-      kpi(fmt.pct(t.right_when_answered), "right when it names a cause: " + fmt.int(Math.round((t.right_when_answered || 0) * t.answered)) + " of " + fmt.int(t.answered), t.right_when_answered >= 0.8 ? "ok" : ""),
-      kpi(fmt.pct(t.coverage), "drops given a cause at all (" + fmt.int(t.answered) + " of " + fmt.int(t.events) + ")"),
-      kpi(fmt.pct(t.right_of_all), "right out of every drop, counting no answer as wrong"),
-      kpi(fmt.pct(t.majority_baseline), "a guess that always names the most common reference (" + (names[t.majority_reference] || "-") + ")")),
+      kpi(fmt.int(t.events), "drops checked"),
+      kpi(fmt.int(t.holds), "causes that held up in later data", t.holds ? "ok" : ""),
+      kpi(fmt.int(t.contradicted), "causes that later data contradicted", t.contradicted ? "warn" : ""),
+      kpi(fmt.int(t.cannot_tell + t.no_cause_named), "cannot tell, or no cause named (" + fmt.int(t.no_cause_named) + ")")),
     el("div", { class: "scroll mt" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["Reference cause", "Drops", "Named by the diagnosis", "Right when named", "Found"].map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
+      el("thead", {}, el("tr", {}, ["Cause named", "Named", "Held up", "Contradicted", "Cannot tell"].map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
       el("tbody", {}, Object.keys(names).map((c) => el("tr", {}, el("td", {}, names[c]),
-        el("td", { class: "num" }, fmt.int((pc[c] || {}).reference_events)), el("td", { class: "num" }, fmt.int((pc[c] || {}).named)),
-        el("td", { class: "num" }, fmt.pct((pc[c] || {}).precision)), el("td", { class: "num" }, fmt.pct((pc[c] || {}).recall))))))),
-    el("p", { class: "small muted" }, "Generated " + (r.generated_at || "") + ". The support model follows the real change in share with a correlation of " +
-      (has(t.support_tracks_share) ? t.support_tracks_share.toFixed(2) : "-") + ". " +
-      "Full method: docs/rca-accuracy.md on GitHub."),
+        el("td", { class: "num" }, fmt.int((pc[c] || {}).named)), el("td", { class: "num" }, fmt.int((pc[c] || {}).holds)),
+        el("td", { class: "num" }, fmt.int((pc[c] || {}).contradicted)), el("td", { class: "num" }, fmt.int((pc[c] || {}).cannot_tell))))))),
+    el("p", { class: "small muted" }, "Generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out."),
     el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/rca-accuracy", download: "neuron-doctor-rca-accuracy.json" }, "Download JSON"),
       el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/rca-accuracy.md", rel: "noopener" }, "Method on GitHub"))];
 }

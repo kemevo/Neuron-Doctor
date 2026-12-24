@@ -869,9 +869,11 @@ def rca_accuracy_cmd(
             r = rca_eval.evaluate(store, n)
             all_events += r["events"]
             s = r["summary"]
-            console.print(f"netuid {n}: {s['events']} drops, named {s['answered']}, "
-                          f"right {s['right_when_answered']}")
-            results.append({"netuid": n, **s, **({"events_list": r["events"]} if events else {})})
+            console.print(f"netuid {n}: {s['events']} drops, cause named {s['named']}, "
+                          f"holds {s['holds']}, contradicted {s['contradicted']}, "
+                          f"cannot tell {s['cannot_tell']} ({r['pending']} still in their window)")
+            results.append({"netuid": n, **s, "pending": r["pending"], "skipped": r["skipped"],
+                            **({"events_list": r["events"]} if events else {})})
     data = {"generated_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
             "engine_commit": os.environ.get("NEURON_DOCTOR_COMMIT"),
             "method": rca_eval.__doc__, "totals": rca_eval.summarise(all_events),

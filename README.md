@@ -69,9 +69,11 @@ place 4 in a single snapshot. The live numbers are on the
 **Prospective test.** The replay's rules were tuned on that same data, so a
 frozen copy of the engine (commit b4389eb) has been logging every warning the
 moment it is made since 23 December 2026, 23:06 UTC, into a hash-chained log,
-with no notifications. In its first 11 hours it warned 137 of 148 evictions
-(92.6%) a median 1.3 hours ahead; its precision is judged only once each
-warning's 48 hours have passed. It covers subnets 13, 32, 61, 101 and 102 only.
+with no notifications. In its first 12 hours it warned 145 of 161 evictions
+(90.1%) a median 1.3 hours ahead, counting a warning only if it was written
+before the eviction happened; its precision is judged only once each warning's
+48 hours have passed. It covers subnets 13, 32, 61, 101 and 102 only. Audit of
+its restart on 24 December: [docs/prospective-audit-2026-12-24.md](docs/prospective-audit-2026-12-24.md).
 
 **Early and confirmed warnings.** The live rule waits for two readings before
 a warning goes to Telegram. Since 24 December the web also shows the first
