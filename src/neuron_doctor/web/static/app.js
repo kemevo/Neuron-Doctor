@@ -1556,7 +1556,7 @@ function tourPanel() {
 }
 
 function tourNext() {
-  if (T.done) { T.t0 = performance.now(); tourGo(0); return; }
+  if (T.done) { T.t0 = performance.now(); T.waited = 0; tourGo(0); return; }
   if (!T.auto && tourSecond()) return;
   tourGo(T.i + 1);
 }
@@ -1595,7 +1595,9 @@ async function tourGo(i) {
   if (!(T.rendered === st.href && document.querySelector(st.sel))) { T.rendered = st.href; st.go(); }
   history.replaceState(null, "", "#/tour/" + (i + 1) + (T.auto ? "/auto" : ""));
   tourPad();
+  const asked = performance.now();
   const targets = await tourWait(st.sel, run);
+  if (T) T.waited = (T.waited || 0) + (performance.now() - asked);
   if (run !== T?.runId) return;
   history.replaceState(null, "", "#/tour/" + (i + 1) + (T.auto ? "/auto" : ""));
   if (!targets.length) {
@@ -1690,7 +1692,8 @@ function tourFinish() {
   u.count.textContent = "Done";
   u.title.textContent = "That was Neuron Doctor on recorded mainnet data.";
   u.text.textContent = "Every step used a real view of this site. The live site works the same way on the latest snapshots.";
-  u.who.textContent = ""; u.same.textContent = "";
+  u.who.textContent = T.auto ? "This auto play took " + Math.round(total) + " s, of which " +
+    Math.round(T.waited / 1000) + " s waiting for data." : ""; u.same.textContent = "";
   u.bar.parentNode.hidden = true; u.pause.hidden = true; u.next.textContent = "↺ Start again"; u.prev.disabled = false;
   T.done = true;
   u.msg.replaceChildren(links); u.msg.className = "tour-msg";
