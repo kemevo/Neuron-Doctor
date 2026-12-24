@@ -224,8 +224,10 @@ pre { background: var(--surface-2); border: 1px solid var(--line); padding: 14px
 .notice { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
 .skeleton { color: var(--faint); }
 @media (max-width: 560px) {
-  main { padding: 18px 14px 40px; } .top-in { padding: 10px 14px; }
-  .top nav { margin-left: 0; width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  main { padding: 18px 14px 40px; } .top-in { padding: 10px 14px 6px; row-gap: 4px; }
+  /* theme switch beside the name, menu on the next line: two rows, not three */
+  .theme { order: 1; margin-left: auto; }
+  .top nav { order: 2; margin-left: -10px; width: calc(100% + 10px); overflow-x: auto; flex-wrap: nowrap; }
   .top nav a { white-space: nowrap; }
   .log .when { min-width: 0; display: block; }
   .log li { flex-direction: column; gap: 2px; }
