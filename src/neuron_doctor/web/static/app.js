@@ -1609,6 +1609,8 @@ async function tourGo(i) {
   T.part = 0;
   tourFocus(targets);
   T.marks[i] = performance.now();
+  debugLog("tour", "step " + (i + 1) + " ready " + Math.round(T.marks[i]) + " ms after page start, waited " +
+    Math.round(performance.now() - asked) + " ms");
   if (T.auto) tourClock(TOUR_SECONDS[i] * 1000, run);
 }
 
@@ -1728,12 +1730,16 @@ function route() {
   if (parts[0] === "portfolio" && parts[1]) return portfolioPage(parts[1]);
   return home();
 }
+let debugLog = () => {};
 // ?debug=1 lists page errors, rejected promises, policy violations and console
 // warnings in a box on the page. Nothing is sent anywhere.
 if (/[?&]debug=1/.test(location.search)) {
   const box = el("pre", { class: "debug-log" });
   document.body.appendChild(box);
   const log = (kind, text) => { box.textContent += kind + ": " + text + "\n"; };
+  debugLog = log;
+  const nav = performance.getEntriesByType("navigation")[0];
+  if (nav) log("page", "html " + Math.round(nav.responseEnd) + " ms, transfer " + nav.transferSize + " B");
   window.addEventListener("error", (e) => log("error", e.message + " @ " + (e.filename || "") + ":" + (e.lineno || "")));
   window.addEventListener("unhandledrejection", (e) => log("rejection", String(e.reason && (e.reason.stack || e.reason))));
   document.addEventListener("securitypolicyviolation", (e) => log("csp", e.violatedDirective + " " + (e.blockedURI || "") + " " + (e.sourceFile || "") + ":" + (e.lineNumber || "")));
