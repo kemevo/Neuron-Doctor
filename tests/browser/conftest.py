@@ -87,12 +87,16 @@ def throttle() -> None:
         time.sleep(61 - (now - _api_times[0]))
 
 
+PROBES: dict[int, Probe] = {}
+
+
 class Probe:
     """Watches one page: console errors, page errors and failed requests."""
 
     def __init__(self, page, label: str):
         self.page, self.label = page, label
         self.errors: list[str] = []
+        PROBES[id(page)] = self
         page.on("console", self._console)
         page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         page.on("request", self._request)
@@ -151,8 +155,15 @@ def page_checks(page, where: str) -> list[str]:
 
 def shot(page, name: str) -> None:
     (OUT / "shots").mkdir(parents=True, exist_ok=True)
-    # caret="initial": hiding the caret injects a stylesheet, which the CSP refuses in WebKit.
+    # Playwright injects a stylesheet while it takes a screenshot; WebKit reports the
+    # CSP refusing it. That message is the test's own, so it is dropped here.
+    probe = PROBES.get(id(page))
+    before = len(probe.errors) if probe else 0
     page.screenshot(path=str(OUT / "shots" / f"{name}.png"), caret="initial")
+    page.wait_for_timeout(100)
+    if probe:
+        probe.errors[before:] = [e for e in probe.errors[before:]
+                                 if "Refused to apply a stylesheet" not in e]
 
 
 @pytest.fixture(scope="session")
