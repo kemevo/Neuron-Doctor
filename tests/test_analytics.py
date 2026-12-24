@@ -139,3 +139,26 @@ def test_xray_gives_the_subnet_usual_concentration(client):
     x = c.get(f"/api/xray/{sim.netuid}/{miner.hotkey}").json()
     sc = x["subnet_concentration"]
     assert sc["miners"] > 0 and sc["median_effective"] >= 1
+
+
+def test_warning_stage_is_preliminary_then_confirmed(tmp_path):
+    from neuron_doctor import service
+    from neuron_doctor.health import check
+
+    sim = SimulatedSubnet(seed=9, registrations_every=300)
+    path = tmp_path / "db.sqlite"
+    stages = []
+    with Store(path) as store:
+        for _ in range(60):
+            store.save(sim.snapshot())
+            sim.advance(100)
+            snap = store.latest(sim.netuid)
+            order = eviction_order(snap)
+            hk = order[2].hotkey  # third in line: a warning (rank <= 3) unless critical
+            if check(snap, hk, order=order).eviction_risk["level"] == "warn":
+                stages.append(service.diagnosis(store, sim.netuid, hk)["eviction_risk"]["stage"])
+        rows = service.subnet_neurons(store, sim.netuid)["neurons"]
+    assert "confirmed" in stages
+    assert {r["warning_stage"] for r in rows if r["eviction_risk"] == "warn"} <= {
+        "preliminary", "confirmed"}
+    assert all(r["warning_stage"] == "critical" for r in rows if r["eviction_risk"] == "critical")

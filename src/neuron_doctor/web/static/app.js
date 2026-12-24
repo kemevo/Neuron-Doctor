@@ -288,6 +288,7 @@ function neuronExplorer(t) {
     all: ["All", () => true],
     critical: ["Critical", (r) => r.eviction_risk === "critical"],
     risk: ["At risk", (r) => r.eviction_risk === "warn" || r.eviction_risk === "watch"],
+    early: ["Early warning", (r) => r.warning_stage === "preliminary"],
     healthy: ["Healthy", (r) => r.eviction_risk === "low" && r.operational_score >= 85],
     immune: ["Immune", (r) => r.immunity_hours > 0],
     ending: ["Immunity ends < 24 h", (r) => r.immunity_hours > 0 && r.immunity_hours <= 24],
@@ -311,7 +312,7 @@ function neuronExplorer(t) {
     const rows = t.neurons.filter(match);
     put(body, rows.slice(0, shown).map((r) => el("tr", {},
       el("td", { class: "num" }, r.uid), el("td", {}, el("span", { class: "mono small" }, fmt.short(r.hotkey))), el("td", {}, r.role),
-      el("td", { class: "num" }, r.operational_score), el("td", {}, tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk])),
+      el("td", { class: "num" }, r.operational_score), el("td", {}, riskTag(r, riskText, riskSev)),
       el("td", { class: "num" }, r.rank ? r.rank + "/" + r.candidates : "-"), el("td", { class: "num" }, has(r.eta_hours) ? fmt.hours(r.eta_hours) : "-"),
       el("td", { class: "num" }, r.emission_alpha.toFixed(4)), el("td", { class: "num" }, fmt.sign(r.emission_change_pct_24h)),
       el("td", { class: "num" }, has(r.validators_weighting) ? r.validators_weighting : "-"),
@@ -392,6 +393,15 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
   show(first, first === "diagnosis" ? atBlock : null);
 }
 
+// A warn row says whether its warning is still preliminary (one reading) or confirmed.
+function riskTag(r, riskText, riskSev) {
+  if (r.eviction_risk === "warn" && r.warning_stage === "preliminary")
+    return tag("early warning", "warn");
+  if (r.eviction_risk === "warn" && r.warning_stage === "confirmed")
+    return tag("at risk, confirmed", "warn");
+  return tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk]);
+}
+
 const etypeHelp = { "on-chain": "Read from the chain as stored at that block", calculated: "Worked out exactly from on-chain values",
   estimated: "A projection from recent history; it can turn out differently" };
 
@@ -416,10 +426,15 @@ async function diagView(netuid, hotkey, block) {
       " (the last snapshot at or before block " + fmt.int(d.historical.requested_block) + ")" : "") + ". ",
     el("a", { href: "#/check/" + hotkey + "/" + netuid + "/diagnosis" }, "View current status →")) : staleNote(d.data));
   if (r.level === "critical" || r.level === "warn") {
+    const early = r.stage === "preliminary";
     wrap.append(el("div", { class: "verdict " + r.level },
-      el("b", {}, r.level === "critical" ? "Close to eviction: " : "Eviction warning: ", r.reason || ""),
+      el("b", {}, r.level === "critical" ? "Close to eviction: " : early ? "Early warning, not confirmed yet: " :
+        "Eviction warning (confirmed): ", r.reason || ""),
       el("div", { class: "small" }, "Place " + r.rank + " of " + r.candidates + " in the eviction line" +
-        (eta ? ", " + eta + " left at the recent registration rate." : "."))));
+        (eta ? ", " + eta + " left at the recent registration rate." : ".")),
+      early ? el("div", { class: "small" }, "This is the first snapshot in the warning zone. If the next one, about 20 minutes later, " +
+        "agrees, the warning is confirmed and Telegram alerts go out. Over 15 days of recorded data, early warnings came about " +
+        "40 minutes sooner than confirmed ones, and a few more of them turned out unnecessary.") : null));
   }
   wrap.append(
     el("div", { class: "grid g2" },
@@ -428,7 +443,7 @@ async function diagView(netuid, hotkey, block) {
           "incentive and weights. Leaves the eviction line out.")),
       el("div", { class: "card" },
         el("div", { class: "eyebrow" }, "Eviction risk"),
-        el("div", { class: "risk " + riskSev[r.level] }, riskText[r.level] || r.level),
+        el("div", { class: "risk " + riskSev[r.level] }, r.stage === "preliminary" ? "early warning" : riskText[r.level] || r.level),
         el("p", { class: "small muted" }, r.rank ? "Place " + r.rank + " of " + r.candidates + (eta ? " · " + eta + " left" : "") :
           r.level === "immune" ? "Protected for " + fmt.hours((m.immunity_blocks_left || 0) * 12 / 3600) + " more." : ""),
         el("p", { class: "small faint" }, "The line is ordered by emission compared with everyone else, so a miner can run " +
@@ -1023,7 +1038,7 @@ async function portfolioPage(coldkey) {
     put(body, p.neurons.filter(filters[key]).map((r) => el("tr", {},
       el("td", {}, el("a", { href: "#/subnet/" + r.netuid }, "SN" + r.netuid)), el("td", { class: "num" }, r.uid),
       el("td", {}, el("span", { class: "mono small" }, fmt.short(r.hotkey))), el("td", {}, r.role),
-      el("td", { class: "num" }, r.operational_score), el("td", {}, tag(riskText[r.eviction_risk] || r.eviction_risk, riskSev[r.eviction_risk])),
+      el("td", { class: "num" }, r.operational_score), el("td", {}, riskTag(r, riskText, riskSev)),
       el("td", { class: "num" }, r.rank ? r.rank + "/" + r.candidates : "-"), el("td", { class: "num" }, has(r.eta_hours) ? fmt.hours(r.eta_hours) : "-"),
       el("td", { class: "num" }, r.immunity_hours > 0 ? fmt.hours(r.immunity_hours) : "-"),
       el("td", { class: "num" }, fmt.sign(r.emission_change_pct_24h)), el("td", { class: "num" }, has(r.validators_weighting) ? r.validators_weighting : "-"),

@@ -171,6 +171,34 @@ RISK_ORDER = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "evic
               "not_registered": 6}
 
 
+def warning_stages(store: Store, snap, hotkeys) -> dict[str, str]:
+    """Preliminary or confirmed, for hotkeys with a (non-critical) eviction warning now.
+
+    Confirmed when the snapshot before also had a warning for the same
+    registration (the live rule's two readings); preliminary otherwise. Telegram
+    gets confirmed and critical warnings; the web shows preliminary ones too.
+    """
+    from .health import check
+
+    hotkeys = list(hotkeys)
+    if not hotkeys:
+        return {}
+    prev = store.latest(snap.netuid, at_or_before=snap.block - 1)
+    if prev is None:
+        return {hk: "preliminary" for hk in hotkeys}
+    order = eviction_order(prev)
+    rate = store.registrations_per_day(snap.netuid, prev.block)
+    out = {}
+    for hk in hotkeys:
+        now, then = snap.by_hotkey(hk), prev.by_hotkey(hk)
+        if then is None or now is None or then.block_at_registration != now.block_at_registration:
+            out[hk] = "preliminary"
+            continue
+        level = check(prev, hk, order=order, rate=rate).eviction_risk["level"]
+        out[hk] = "confirmed" if level in ("warn", "critical") else "preliminary"
+    return out
+
+
 def _neuron_rows(store: Store, snap, neurons, data_status: str) -> list[dict[str, Any]]:
     """One light row per neuron (no root cause analysis), the same checks as the diagnosis."""
     from .health import check
@@ -208,6 +236,11 @@ def _neuron_rows(store: Store, snap, neurons, data_status: str) -> list[dict[str
             "findings": [f.code for f in report.findings],
             "data_status": data_status,
         })
+    stages = warning_stages(store, snap, [r["hotkey"] for r in rows
+                                          if r["eviction_risk"] == "warn"])
+    for r in rows:
+        r["warning_stage"] = ("critical" if r["eviction_risk"] == "critical"
+                              else stages.get(r["hotkey"]))
     return rows
 
 
@@ -360,7 +393,10 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     # The same registration rate as the subnet page, the simulator and the portfolio.
     d = diagnose(snap, hotkey, history, rate=store.registrations_per_day(netuid, snap.block))
     h = d.health
-    risk = eviction_risk(h)
+    risk = dict(eviction_risk(h))
+    risk["stage"] = ("critical" if risk["level"] == "critical" else
+                     warning_stages(store, snap, [hotkey]).get(hotkey)
+                     if risk["level"] == "warn" else None)
     targets = []
     if risk["level"] in ("critical", "warn") and snap.by_hotkey(hotkey) is not None:
         rate = store.registrations_per_day(netuid, snap.block)

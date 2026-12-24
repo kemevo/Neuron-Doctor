@@ -39,7 +39,7 @@ CLOSE_TITLES = {
 
 @dataclass
 class Alert:
-    kind: str  # open | escalate | close | subnet_wide
+    kind: str  # open | escalate | close | subnet_wide | preliminary
     netuid: int
     hotkey: str
     code: str
@@ -77,8 +77,12 @@ def subnet_wide_problems(snap: SubnetSnapshot) -> set[str]:
 
 
 class AlertEngine:
-    def __init__(self, confirm: int = 2, clear: int = 2, urgent_eviction: bool = True):
+    def __init__(self, confirm: int = 2, clear: int = 2, urgent_eviction: bool = True,
+                 preliminary: bool = False):
         self.confirm = max(1, confirm)
+        # Also emit a "preliminary" alert on the first risky eviction reading,
+        # before ``confirm`` readings open the warning. Opening is unchanged.
+        self.preliminary = preliminary
         self.clear = max(1, clear)
         self.urgent_eviction = urgent_eviction
         self._state: dict[tuple[int, str], _State] = {}
@@ -155,6 +159,8 @@ class AlertEngine:
                 st.pending.pop(code)
                 st.open[code] = finding
                 out.append(self._alert("open", report, finding, at))
+            elif self.preliminary and code == "EVICTION_RISK" and st.pending[code] == 1:
+                out.append(self._alert("preliminary", report, finding, at))
 
         for code in list(st.pending):
             if code not in present:

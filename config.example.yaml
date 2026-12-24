@@ -25,6 +25,9 @@ telegram:
   # The token is read from this environment variable, never from this file.
   token_env: NEURON_DOCTOR_TELEGRAM_TOKEN
   chat_id_env: NEURON_DOCTOR_TELEGRAM_CHAT_ID
+  # true: also send early eviction warnings (first risky reading, not yet
+  # confirmed). They always show on the web; Telegram gets confirmed ones.
+  preliminary_warnings: false
 
 metrics:
   enabled: false           # Prometheus /metrics endpoint

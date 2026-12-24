@@ -93,3 +93,17 @@ database, with no alerts, then replay A with and without a 25-block follow-up
 on that data. That adds about 24 reads an hour to today's 15 (2.6 times the
 read volume) and a second database of about twice the space those two subnets
 take in the main one today (four times the snapshots, for half the days).
+
+## What was adopted (24 December 2026)
+
+Strategy C is live as a separate tier; the rule that opens warnings (A) and
+the prospective test are unchanged.
+
+- The web and the API mark a non-critical eviction warning as `preliminary`
+  (first snapshot in the warning zone) or `confirmed` (the snapshot before was
+  in it too, same registration): `eviction_risk.stage` in the diagnosis and
+  `warning_stage` in the subnet and portfolio rows, with an "Early warning"
+  filter in the subnet table.
+- Telegram still gets confirmed and critical warnings only. Setting
+  `telegram.preliminary_warnings: true` in the config also sends a
+  "🟡 early warning, not confirmed yet" message on the first reading.

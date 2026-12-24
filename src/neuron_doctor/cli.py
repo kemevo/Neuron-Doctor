@@ -68,7 +68,10 @@ def _monitor(cfg: Config, store: Store):
                 f"[yellow]telegram enabled but {cfg.telegram.token_env} or "
                 f"{cfg.telegram.chat_id_env} is not set; alerts go to the log[/yellow]"
             )
-    monitor = Monitor(store, cfg.watch, notifier)
+    from .alerts import AlertEngine
+
+    monitor = Monitor(store, cfg.watch, notifier,
+                      engine=AlertEngine(preliminary=cfg.telegram.preliminary_warnings))
     monitor.prime()
     return monitor
 

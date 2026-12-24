@@ -122,3 +122,28 @@ def test_an_evicted_target_is_called_evicted_without_a_health_line(tmp_path):
         seen = max(b for b in blocks if st.load(sim.netuid, b).by_hotkey(hk) is not None)
         nxt = min(b for b in blocks if b > seen)
     assert d["headline"] == f"Evicted: last seen registered at block {seen}, gone by block {nxt}"
+
+
+def test_preliminary_warnings_reach_telegram_only_when_asked(tmp_path):
+    from neuron_doctor.alerts import AlertEngine
+
+    def run(preliminary):
+        # A slow fade, so the miner passes through the warning zone before critical.
+        sim = SimulatedSubnet(registrations_every=150, immunity_period=300, decay_blocks=2000)
+        hk = sim.make_dark(15, sim.start_block)
+        store = Store(tmp_path / f"db-{preliminary}.sqlite")
+        notifier = LogNotifier()
+        mon = Monitor(store, [WatchTarget(sim.netuid, hk, "my-miner")], notifier,
+                      engine=AlertEngine(preliminary=preliminary), daily_report=False)
+        for _ in range(120):
+            store.save(sim.snapshot())
+            mon.poll()
+            sim.advance(100)
+        return notifier.sent
+
+    off, on = run(False), run(True)
+    assert not any("early warning" in m for m in off)
+    early = [m for m in on if "early warning, not confirmed yet" in m]
+    assert early and "confirms it or clears it" in early[0]
+    # Everything else is the same: the preliminary tier only adds messages.
+    assert [m for m in on if m not in early] == off

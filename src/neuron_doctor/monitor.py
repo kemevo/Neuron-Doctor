@@ -32,6 +32,7 @@ def format_alert(alert: Alert, target: WatchTarget | None, extra: list[str] = ()
     who = target.name if target else f"subnet {alert.netuid}"
     head = {
         "open": f"{icon} {who}: {alert.title}",
+        "preliminary": f"🟡 {who}: early warning, not confirmed yet: {alert.title}",
         "escalate": f"{icon} {who}: now critical: {alert.title}",
         "close": f"🟢 {who}: {alert.title}",
         "subnet_wide": f"🟠 subnet {alert.netuid}: {alert.title}",
@@ -43,6 +44,8 @@ def format_alert(alert: Alert, target: WatchTarget | None, extra: list[str] = ()
         if ev:
             lines.append(f"evidence: {ev}")
     lines.extend(extra)
+    if alert.kind == "preliminary":
+        lines.append("The next snapshot (about 20 minutes) confirms it or clears it.")
     if alert.suggestion:
         lines.append(f"next step: {alert.suggestion}")
     return "\n".join(lines)

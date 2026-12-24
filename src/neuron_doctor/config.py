@@ -31,6 +31,9 @@ class TelegramConfig:
     enabled: bool = False
     token_env: str = "NEURON_DOCTOR_TELEGRAM_TOKEN"
     chat_id_env: str = "NEURON_DOCTOR_TELEGRAM_CHAT_ID"
+    # Also send early (preliminary) eviction warnings: the first risky reading,
+    # before the second one confirms it. Off by default; they show on the web.
+    preliminary_warnings: bool = False
 
     def token(self) -> str | None:
         return os.environ.get(self.token_env) or None
@@ -120,6 +123,7 @@ def parse_config(data: dict[str, Any] | None) -> Config:
         enabled=bool(tg_raw.get("enabled", False)),
         token_env=str(tg_raw.get("token_env", "NEURON_DOCTOR_TELEGRAM_TOKEN")),
         chat_id_env=str(tg_raw.get("chat_id_env", "NEURON_DOCTOR_TELEGRAM_CHAT_ID")),
+        preliminary_warnings=bool(tg_raw.get("preliminary_warnings", False)),
     )
     if "token" in tg_raw:
         raise ConfigError(
