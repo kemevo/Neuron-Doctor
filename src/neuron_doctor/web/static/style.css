@@ -226,6 +226,7 @@ pre { background: var(--surface-2); border: 1px solid var(--line); padding: 14px
 @media (max-width: 560px) {
   main { padding: 18px 14px 40px; } .top-in { padding: 10px 14px; }
   .top nav { margin-left: 0; width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .top nav a { white-space: nowrap; }
   .log .when { min-width: 0; display: block; }
   .log li { flex-direction: column; gap: 2px; }
 }
