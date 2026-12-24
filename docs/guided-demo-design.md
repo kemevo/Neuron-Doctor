@@ -1,6 +1,8 @@
-# Guided demo: design and work estimate (proposal, not built)
+# Guided demo: design and how it was built
 
-Status: proposal of 24 Dec 2026, waiting for a go-ahead. Nothing here is live.
+Status: live since 24 Dec 2026 at https://neurondoctor.mmcpro22.xyz/#/tour (first
+release commit caf706a). This file began as the proposal; the sections below are
+the design as built, with what changed during testing listed at the end.
 
 ## Why
 
@@ -59,3 +61,19 @@ experiment or the alert rules.
   shows without a highlight.
 - Live cases change between visits; each step shows its case label, so a
   judge never sees two miners presented as one story.
+
+
+## What changed while building and testing (24 Dec 2026)
+
+- The panel is a compact bar across the bottom (a bottom sheet on phones), and the
+  page scrolls the highlighted elements into the space above it, so the panel does
+  not cover the data it explains.
+- Step 6 has two parts, shown as "6 / 7 · Historical replay" and
+  "6 / 7 · Prospective test": in auto play the highlight moves half-way through,
+  in interactive mode the first Next moves to the second part.
+- Pages pinned to a block head with the block, not the miner's current UID (the
+  step 1 miner has registered again since, under another UID).
+- The X-Ray step separates a validator's own weight (0.25 each) from the miner's
+  support (the five together gave 100% of it).
+- Measured: auto play 76 s, of which 1 s waiting for data; step 1 ready 1.76 s on
+  the first visit after a deploy, 0.94 s on a repeat visit (docs/performance.md).

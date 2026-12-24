@@ -1479,9 +1479,9 @@ function tourSteps(c) {
       who: where(ev), same: "Same miner and block as step 1.", sel: '[data-tour="causes"] > .cause:nth-child(2)',
       go: () => check(ev.hotkey, ev.netuid, "diagnosis", ev.block), fetch: [], href: q(ev, "diagnosis") },
     { title: "Validator X-Ray: who stopped scoring it",
-      text: "Five validators each gave this miner a quarter of their weight, together all of it; at the pinned block none of them did. " +
-        "The chain shows that it happened and between which blocks, not why.",
-      who: where(vl), same: "A different miner. The values were checked against an archive node.", sel: '[data-tour="xray"]',
+      text: "Five validators stopped scoring this miner. Together they accounted for 100% of its previous support. " +
+        "The chain shows between which blocks it happened, not why.",
+      who: where(vl), same: "A different miner. Verified against historical on-chain data from an archive node.", sel: '[data-tour="xray"]',
       go: () => check(vl.hotkey, vl.netuid, "xray", vl.block),
       fetch: ["find/" + vl.hotkey, "xray/" + vl.netuid + "/" + vl.hotkey + "?block=" + vl.block], href: q(vl, "xray") },
     { title: "Survival simulator: what if its emission changed?",
@@ -1498,7 +1498,7 @@ function tourSteps(c) {
     { title: "How far can you trust it?",
       text: "Two separate measurements: a replay of recorded history, and a forward test with frozen rules on new blocks only. " +
         "The forward test is still running and says when its sample is small.",
-      who: "Whole-site figures, not one miner.", same: "", sel: '[data-tour="acc-replay"]', then: '[data-tour="acc-prospective"]',
+      who: "Whole-site figures, not one miner.", same: "", sel: '[data-tour="acc-replay"]', then: '[data-tour="acc-prospective"]', part: "Historical replay", thenPart: "Prospective test",
       thenText: "Second, the forward test: frozen rules on new blocks only. Its precision is judged only once each warning's 48 hours are over.",
       go: () => accuracy(), fetch: ["accuracy", "prospective", "rca-accuracy"], href: "accuracy" },
     { title: "Use it from a terminal or an AI agent",
@@ -1581,7 +1581,7 @@ async function tourGo(i) {
   clearInterval(T.timer);
   const run = ++T.runId, st = T.steps[i], u = T.ui;
   T.i = i; T.done = false;
-  u.count.textContent = (i + 1) + " / " + T.steps.length;
+  u.count.textContent = (i + 1) + " / " + T.steps.length + (T.steps[i].part ? " · " + T.steps[i].part : "");
   u.title.textContent = st.title; u.text.textContent = st.text;
   u.who.textContent = st.who; u.same.textContent = st.same;
   u.prev.disabled = i === 0; u.next.textContent = i === T.steps.length - 1 ? "Finish →" : "Next →";
@@ -1631,6 +1631,7 @@ function tourSecond() {
   if (!found.length) return false;
   T.part = 1;
   T.ui.text.textContent = st.thenText || st.text;
+  T.ui.count.textContent = (T.i + 1) + " / " + T.steps.length + " · " + st.thenPart;
   tourFocus(found);
   return true;
 }

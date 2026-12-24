@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
+from array import array
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -394,6 +396,44 @@ class Store:
         close()
         return snaps, places
 
+    def timeline_snapshots_cached(
+        self, netuid: int, hotkey: str, start: int, end: int, cache: LineCache
+    ) -> tuple[list[SubnetSnapshot], dict[int, tuple[int | None, int]]]:
+        """Same answer as ``timeline_snapshots``, using ``cache`` for each snapshot's
+        subnet fields and eviction line, so only this hotkey's rows are read here.
+
+        A snapshot not yet in the cache is read once (five columns of its neurons)
+        and stays there for every later hotkey. The cache is per process.
+        """
+        cur = self._conn.cursor()
+        cur.row_factory = None
+        ids = cur.execute(
+            "SELECT id, block FROM snapshots WHERE netuid = ? AND block >= ? AND block <= ? "
+            "ORDER BY block", (netuid, start, end)).fetchall()
+        cache.fill(self, netuid, [i for i, _ in ids])
+        mine = {r[0]: r for r in cur.execute(
+            "SELECT n.snapshot_id, NULL, n.uid, n.hotkey, n.coldkey, n.validator_permit, "
+            "n.block_at_registration, n.incentive, n.emission_rao, n.axon, n.w_in_count "
+            "FROM neurons n JOIN snapshots s ON s.id = n.snapshot_id "
+            "WHERE n.hotkey = ? AND s.netuid = ? AND s.block >= ? AND s.block <= ?",
+            (hotkey, netuid, start, end))}
+        snaps: list[SubnetSnapshot] = []
+        places: dict[int, tuple[int | None, int]] = {}
+        for sid, _block in ids:
+            meta, line = cache.get(sid)
+            snap = SubnetSnapshot(**{**meta, "neurons": []})
+            me = mine.get(sid)
+            if me is not None:
+                snap.neurons = [NeuronRecord(
+                    me[2], me[3], me[4], True, bool(me[5]), 0, me[6], 0.0, 0.0, 0.0, me[7],
+                    0.0, 0.0, me[8], 0, 0, 0, me[9], None, me[10], None)]
+                if snap.is_full and line is not None:
+                    by_uid, free = line
+                    place = by_uid[me[2]] if me[2] < len(by_uid) else 0
+                    places[snap.block] = (place or None, free)
+            snaps.append(snap)
+        return snaps, places
+
     def meta_snapshots(self, netuid: int, start: int, end: int) -> list[SubnetSnapshot]:
         """Snapshots in [start, end] with their subnet-level fields only (no neurons)."""
         out = []
@@ -457,6 +497,89 @@ class Store:
         snap = SubnetSnapshot(**meta)
         snap.neurons = neurons
         return snap
+
+
+class LineCache:
+    """Each snapshot's subnet fields and every UID's place in the eviction line,
+    worked out once per snapshot and shared by all requests in this process.
+
+    A place is kept as a 16-bit number per UID (0 = not in the line), so a week of
+    eight subnets takes a few megabytes. Snapshots older than ``keep_blocks`` behind
+    the newest one seen are dropped.
+    """
+
+    def __init__(self, keep_blocks: int = int(8 * 86400 / 12)) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[int, tuple[int, int, dict, tuple[array, int] | None]] = {}
+        self._newest: dict[int, int] = {}
+        self.keep_blocks = keep_blocks
+
+    def get(self, snapshot_id: int) -> tuple[dict, tuple[array, int] | None]:
+        _netuid, _block, meta, line = self._items[snapshot_id]
+        return meta, line
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def fill(self, store: Store, netuid: int, snapshot_ids: list[int]) -> int:
+        """Read the snapshots in ``snapshot_ids`` that are not cached yet. Returns how many."""
+        with self._lock:
+            missing = [i for i in snapshot_ids if i not in self._items]
+        if not missing:
+            return 0
+        cur = store._conn.cursor()
+        cur.row_factory = None
+        added: dict[int, tuple[int, int, dict, tuple[array, int] | None]] = {}
+        for k in range(0, len(missing), 400):
+            chunk = missing[k:k + 400]
+            marks = ",".join("?" * len(chunk))
+            metas = {}
+            for sid, block, meta_json in cur.execute(
+                    f"SELECT id, block, meta_json FROM snapshots WHERE id IN ({marks})", chunk):
+                meta = json.loads(meta_json)
+                meta.pop("neurons", None)
+                metas[sid] = (block, meta)
+            groups: dict[int, list] = {sid: [] for sid in metas}
+            # Same tuple layout as timeline_snapshots, so _line_of matches _place_in_line.
+            for r in cur.execute(
+                    "SELECT snapshot_id, NULL, uid, hotkey, coldkey, NULL, block_at_registration, "
+                    f"NULL, emission_rao FROM neurons WHERE snapshot_id IN ({marks})", chunk):
+                groups[r[0]].append(r)
+            for sid, (block, meta) in metas.items():
+                snap = SubnetSnapshot(**{**meta, "neurons": []})
+                line = _line_of(snap, groups[sid]) if snap.is_full and groups[sid] else None
+                added[sid] = (netuid, block, meta, line)
+        with self._lock:
+            self._items.update(added)
+            newest = max([self._newest.get(netuid, 0)] + [v[1] for v in added.values()])
+            self._newest[netuid] = newest
+            old = [i for i, v in self._items.items()
+                   if v[0] == netuid and v[1] < newest - self.keep_blocks]
+            for i in old:
+                del self._items[i]
+        return len(added)
+
+
+def _line_of(snap: SubnetSnapshot, group: list) -> tuple[array, int]:
+    """Every UID's place from ``_place_in_line``, computed in one pass:
+    (place by UID with 0 for UIDs outside the line, size of the line)."""
+    protected: set[int] = set()
+    owner = next((r for r in group if snap.owner_hotkey and r[3] == snap.owner_hotkey), None)
+    if owner is not None:
+        protected.add(owner[2])
+    limit = max(snap.owner_immune_limit, 0)
+    if limit and snap.owner_coldkey:
+        mine = sorted((r for r in group if r[4] == snap.owner_coldkey and r[2] not in protected),
+                      key=lambda r: -r[8])
+        for r in mine[: max(0, limit - len(protected))]:
+            protected.add(r[2])
+    pool = [r for r in group if r[2] not in protected]
+    free = [r for r in pool
+            if max(0, snap.immunity_period - (snap.block - r[6])) == 0] or pool
+    by_uid = array("H", [0]) * (max((r[2] for r in group), default=0) + 1)
+    for place, r in enumerate(sorted(free, key=lambda r: (r[8], r[6], r[2])), start=1):
+        by_uid[r[2]] = min(place, 65535)
+    return by_uid, len(free)
 
 
 def _place_in_line(snap: SubnetSnapshot, group: list, uid: int) -> tuple[int | None, int]:

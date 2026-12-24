@@ -810,12 +810,17 @@ def subnet_concentration(store: Store, snap) -> dict[str, Any] | None:
             "weights_block": blocks[-1]}
 
 
-def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0) -> dict[str, Any]:
+def timeline(store: Store, netuid: int, hotkey: str, days: float = 7.0,
+             line_cache=None) -> dict[str, Any]:
     head = store.latest(netuid)
     if head is None:
         return {"error": f"no recorded data for subnet {netuid}"}
     start = head.block - int(days * 86400 / BLOCK_SECONDS)
-    snaps, places = store.timeline_snapshots(netuid, hotkey, start, head.block)
+    if line_cache is not None:
+        snaps, places = store.timeline_snapshots_cached(netuid, hotkey, start, head.block,
+                                                        line_cache)
+    else:
+        snaps, places = store.timeline_snapshots(netuid, hotkey, start, head.block)
     events = [asdict(e) for e in build_timeline(snaps, hotkey, places)]
     # Stretches with no snapshot: nothing could be seen there, so say so in place.
     times = [(b, t) for b, t in store.snapshot_times(netuid) if b >= start]

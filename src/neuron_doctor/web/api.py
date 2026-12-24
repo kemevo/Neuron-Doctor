@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import analytics, service
-from ..store import Store
+from ..store import LineCache, Store
 
 SS58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{46,48}$")
 STATIC = Path(__file__).parent / "static"
@@ -264,6 +264,21 @@ def create_app(
             stale_while_refreshing("explore", _explore_now)
         except Exception:
             pass
+        # Read each subnet's last week of eviction lines once, so the first timeline
+        # of any miner reads only that miner's rows.
+        try:
+            s = store()
+            for net in s.netuids():
+                head = s.latest_block(net)
+                if head is None:
+                    continue
+                start = head - int(7 * 86400 / 12)
+                ids = [r[0] for r in s._conn.execute(
+                    "SELECT id FROM snapshots WHERE netuid = ? AND block >= ? AND block <= ?",
+                    (net, start, head))]
+                line_cache.fill(s, net, ids)
+        except Exception:
+            pass
 
     if warm_examples:
         threading.Thread(target=warm, name="warm-explore", daemon=True).start()
@@ -399,6 +414,7 @@ def create_app(
         return service.validator_xray(store(), netuid, hotkey_ok(hotkey), block=block)
 
     timelines: dict[tuple, dict] = {}
+    line_cache = LineCache()
 
     @app.get("/api/timeline/{netuid}/{hotkey}")
     def timeline(netuid: int, hotkey: str) -> dict:
@@ -409,7 +425,8 @@ def create_app(
         if key not in timelines:
             if len(timelines) > 512:
                 timelines.clear()
-            timelines[key] = answer(service.timeline(store(), netuid, hotkey))
+            timelines[key] = answer(service.timeline(store(), netuid, hotkey,
+                                                     line_cache=line_cache))
         return timelines[key]
 
     def static_json(path: str | None, what: str) -> Any:
