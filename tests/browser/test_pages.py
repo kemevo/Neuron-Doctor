@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from .conftest import PHONES, cases, goto, page_checks, settle, shot
+from .conftest import PHONES, cases, finding, goto, page_checks, settle, shot
 
 
 def pages(c):
@@ -37,6 +37,13 @@ def test_pages(open_page, tour_cases, browser, vp, theme):
             bad.append(f"{name}: did not finish loading ({type(e).__name__})")
         bad += [f"{name}: {p}" for p in page_checks(page, where)]
         bad += [f"{name}: {e}" for e in probe.flush(name)]
+        if name == "home":
+            inline = page.evaluate("[...document.scripts].filter((s) => !s.src).map((s) => s.text)")
+            other = [t[:80] for t in inline if "challenge-platform" not in t and "__CF$cv$params" not in t]
+            if other:
+                bad.append(f"home: inline script that is not Cloudflare's: {other}")
+            elif inline:
+                finding("info", where, "Cloudflare injects a bot-detection inline script; the CSP blocks it (not our code)")
         if vp in PHONES or vp == "1920x1080":
             shot(page, f"page-{browser}-{vp}-{theme}-{name}")
     assert not bad, "\n".join(bad)

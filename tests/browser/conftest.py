@@ -41,7 +41,10 @@ _api_times: deque = deque()
 FINDINGS: list[dict] = []
 TIMINGS: dict[str, float] = {}
 # Known and accepted: Cloudflare injects its analytics beacon, which our CSP blocks.
-IGNORED_CONSOLE = re.compile(r"cloudflareinsights|beacon\.min\.js")
+# Cloudflare also injects an inline bot-detection script (challenge-platform) for
+# headless browsers, which the CSP blocks too; test_pages checks that every inline
+# script on the page is Cloudflare's.
+IGNORED_CONSOLE = re.compile(r"cloudflareinsights|beacon\.min\.js|Refused to execute inline script")
 
 
 def cases():
@@ -182,6 +185,23 @@ def open_page(browsers):
         c.close()
 
 
+def wait_js(page, expr: str, timeout: int = 30000) -> None:
+    """Wait until the JavaScript function `expr` returns something truthy.
+
+    Polled from Python with page.evaluate, because Playwright's wait_for_function
+    evaluates strings with eval, which the site's CSP (no 'unsafe-eval') refuses."""
+    end = time.time() + timeout / 1000
+    while True:
+        try:
+            if page.evaluate(f"({expr})()"):
+                return
+        except Exception:  # noqa: BLE001 - the page may be navigating
+            pass
+        if time.time() > end:
+            raise TimeoutError(f"timed out after {timeout} ms waiting for {expr[:90]}")
+        page.wait_for_timeout(200)
+
+
 def goto(page, path: str) -> None:
     throttle()
     page.goto(BASE + path, wait_until="domcontentloaded")
@@ -189,11 +209,11 @@ def goto(page, path: str) -> None:
 
 def settle(page, timeout: int = 20000) -> None:
     """Wait until the page has replaced its loading placeholders."""
-    page.wait_for_function(
-        "() => document.querySelector('main') && document.querySelector('main').children.length"
-        " && !document.querySelector('main .skeleton')"
-        " && !/^(Loading|Looking for)/.test(document.querySelector('main').innerText.trim())",
-        timeout=timeout)
+    wait_js(page,
+            "() => document.querySelector('main') && document.querySelector('main').children.length"
+            " && !document.querySelector('main .skeleton')"
+            " && !/^(Loading|Looking for)/.test(document.querySelector('main').innerText.trim())",
+            timeout)
     page.wait_for_timeout(300)
 
 

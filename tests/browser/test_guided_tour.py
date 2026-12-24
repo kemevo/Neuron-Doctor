@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from .conftest import TIMINGS, cases, finding, goto, page_checks, shot, throttle
+from .conftest import TIMINGS, cases, finding, goto, page_checks, shot, throttle, wait_js
 
 STEPS = 7
 
@@ -40,10 +40,10 @@ def visible_check(page) -> str | None:
 
 
 def wait_step(page, n: int) -> None:
-    page.wait_for_function(
+    wait_js(page,
         f"() => document.querySelector('.tour') && "
         f"document.querySelector('.tour').innerText.includes('{n} / {STEPS}') && "
-        f"document.querySelector('.tour-hl')", timeout=30000)
+        f"document.querySelector('.tour-hl')", 30000)
     page.wait_for_timeout(1200)   # let the page scroll
 
 
@@ -68,7 +68,7 @@ def test_tour_interactive(open_page, browser, vp, theme):
         if n == 6:   # second part: the forward test
             throttle()
             page.get_by_role("button", name=re.compile("Next")).click()
-            page.wait_for_function("() => document.querySelector('.tour').innerText.includes('Prospective test')")
+            wait_js(page, "() => document.querySelector('.tour').innerText.includes('Prospective test')")
             page.wait_for_timeout(1200)
             problem = visible_check(page)
             if problem:
@@ -78,7 +78,7 @@ def test_tour_interactive(open_page, browser, vp, theme):
         throttle()
         page.get_by_role("button", name=re.compile("Next|Finish")).click()
     if not bad:
-        page.wait_for_function("() => document.querySelector('.tour').innerText.includes('Done')")
+        wait_js(page, "() => document.querySelector('.tour').innerText.includes('Done')")
         links = [a.inner_text() for a in page.locator(".tour a").all()]
         for want in ("Try a live miner", "Explore features", "View GitHub", "API documentation"):
             if want not in links:
@@ -91,7 +91,7 @@ def test_tour_interactive(open_page, browser, vp, theme):
         page.keyboard.press("ArrowRight")
         wait_step(page, 2)
         page.keyboard.press("Escape")
-        page.wait_for_function("() => !document.querySelector('.tour')")
+        wait_js(page, "() => !document.querySelector('.tour')")
     bad += probe.flush("tour")
     assert not bad, "\n".join(bad)
 
@@ -100,7 +100,7 @@ def test_tour_interactive(open_page, browser, vp, theme):
 def test_tour_auto_play(open_page, vp):
     page, probe = open_page("chromium", vp, "dark")
     goto(page, "/#/tour/1/auto")
-    page.wait_for_function("() => /This auto play took/.test(document.querySelector('.tour').innerText)",
+    wait_js(page, "() => /This auto play took/.test(document.querySelector('.tour').innerText)",
                            timeout=240000)
     text = page.locator(".tour").inner_text()
     m = re.search(r"took (\d+) s, of which (\d+) s waiting", text)
