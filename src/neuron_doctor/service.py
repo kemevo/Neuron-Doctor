@@ -609,6 +609,94 @@ def examples(store: Store) -> dict[str, Any]:
     return picks
 
 
+def explore(store: Store, measured: set[int] | None = None) -> dict[str, Any]:
+    """Real examples for every feature, for the Explore page.
+
+    Adds to ``examples`` (healthy, at risk, critical): a miner a validator stopped
+    weighting in the last day, a miner evicted in the last day with its last
+    block, a coldkey with several hotkeys, and a miner whose eviction warning is
+    an early (unconfirmed) one. Each pick says why it was picked; a pick with no
+    match now is None. Subnets with an accuracy report are tried first.
+    """
+    out: dict[str, Any] = dict(examples(store))
+    out.update({"validator_stopped": None, "evicted": None, "coldkey": None,
+                "early_warning": None})
+    day = int(86400 / BLOCK_SECONDS)
+    nets = sorted(store.netuids(), key=lambda n: (n not in (measured or set()), n))
+    for netuid in nets:
+        snap = store.latest(netuid)
+        if snap is None or _freshness(snap, store)["stale"]:
+            continue
+        base = {"netuid": netuid, "name": snap.name, "block": snap.block,
+                "collected_at": snap.collected_at}
+        if out["evicted"] is None:
+            old = store.latest(netuid, at_or_before=snap.block - day)
+            if old is not None:
+                now = {n.hotkey for n in snap.neurons}
+                for n in sorted(old.neurons, key=lambda n: n.uid):
+                    if n.validator_permit or n.hotkey in now:
+                        continue
+                    seen = store.last_seen(netuid, n.hotkey, snap.block)
+                    if seen:
+                        out["evicted"] = {**base, "hotkey": n.hotkey, "uid": n.uid,
+                                          "last_block": seen[0], "gone_by_block": seen[1],
+                                          "why": "registered a day ago, gone now"}
+                        break
+        if out["validator_stopped"] is None:
+            wb = store.weight_blocks(netuid)
+            if len(wb) >= 2:
+                now_b = wb[-1]
+                then_b = max([b for b in wb if b <= now_b - day] or [wb[0]])
+                now_w = store.load_weights(netuid, now_b)
+                then_w = store.load_weights(netuid, then_b)
+                snap_now, snap_then = store.load(netuid, now_b), store.load(netuid, then_b)
+                best = None
+                if snap_now and snap_then:
+                    then_by_uid = {n.uid: n for n in snap_then.neurons}
+                    for n in snap_now.neurons:
+                        t = then_by_uid.get(n.uid)
+                        if n.validator_permit or t is None or t.hotkey != n.hotkey \
+                                or t.block_at_registration != n.block_at_registration:
+                            continue
+                        for vhk, (_vu, row_then) in then_w.items():
+                            row_now = now_w.get(vhk, (None, {}))[1]
+                            if row_then.get(n.uid, 0) > 0 and row_now and not row_now.get(n.uid):
+                                w = row_then[n.uid] / (sum(row_then.values()) or 1)
+                                if best is None or w > best[0]:
+                                    best = (w, n, vhk)
+                if best:
+                    out["validator_stopped"] = {**base, "hotkey": best[1].hotkey,
+                                                "uid": best[1].uid, "validator": best[2],
+                                                "why": "a validator weighted it a day ago "
+                                                       "and gives it nothing now"}
+        if out["coldkey"] is None:
+            counts: dict[str, int] = {}
+            for n in snap.neurons:
+                counts[n.coldkey] = counts.get(n.coldkey, 0) + 1
+            ck, k = max(counts.items(), key=lambda kv: kv[1], default=(None, 0))
+            if ck and k >= 2:
+                out["coldkey"] = {**base, "coldkey": ck, "hotkeys_here": k,
+                                  "why": f"owns {k} hotkeys on this subnet"}
+        if out["early_warning"] is None and snap.is_full:
+            from .health import check
+
+            order = [n for n in eviction_order(snap) if not n.validator_permit]
+            rate = store.registrations_per_day(netuid, snap.block)
+            warned = [n.hotkey for n in order[:25]
+                      if check(snap, n.hotkey, order=order, rate=rate).eviction_risk["level"]
+                      == "warn"]
+            stages = warning_stages(store, snap, warned)
+            hk = next((h for h in warned if stages.get(h) == "preliminary"), None)
+            if hk:
+                n = snap.by_hotkey(hk)
+                out["early_warning"] = {**base, "hotkey": hk, "uid": n.uid,
+                                        "why": "first reading of an eviction warning, "
+                                               "not confirmed yet"}
+        if all(out[k] for k in ("validator_stopped", "evicted", "coldkey", "early_warning")):
+            break
+    return out
+
+
 def survival(store: Store, netuid: int, hotkey: str, changes: tuple[float, ...] = ()
              ) -> dict[str, Any]:
     from .simulate import DEFAULT_EMISSION_CHANGES

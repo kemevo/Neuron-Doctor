@@ -182,6 +182,18 @@ def create_app(
         cache["examples"] = (time.time(), out)
         return out
 
+    @app.get("/api/explore")
+    def explore() -> dict:
+        """A real example for every feature, for the Explore page (picked from the
+        latest snapshots, refreshed every 10 minutes)."""
+        hit = cache.get("explore")
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        out = service.explore(store(), _measured_netuids())
+        out["measured_subnets"] = sorted(_measured_netuids())
+        cache["explore"] = (time.time(), out)
+        return out
+
     @app.get("/api/docs", include_in_schema=False)
     def docs():
         return RedirectResponse("/#/api")

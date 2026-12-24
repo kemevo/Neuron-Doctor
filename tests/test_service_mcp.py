@@ -51,3 +51,26 @@ def test_mcp_server_lists_read_only_tools_and_answers(tmp_path):
 
     result = asyncio.run(go())
     assert str(sim.netuid) in json.dumps(result, default=str)
+
+
+def test_explore_finds_a_stopped_validator_and_an_eviction(tmp_path):
+    import time
+
+    from neuron_doctor import service
+    from neuron_doctor.fake import SimulatedSubnet
+
+    sim = SimulatedSubnet(seed=9, registrations_every=300)
+    sim.start_time = time.time() - 89 * 100 * 12
+    v = next(s.uid for s in sim._slots if s.validator)
+    path = tmp_path / "db.sqlite"
+    with Store(path) as store:
+        for i in range(90):
+            if i == 80:
+                sim.drop_weight(v, 20, sim.block)
+            store.save(sim.snapshot())
+            sim.advance(100)
+    with Store(path, read_only=True) as store:
+        ex = service.explore(store)
+        head = store.latest_block(sim.netuid)
+    assert ex["validator_stopped"]["uid"] == 20
+    assert ex["evicted"]["last_block"] < ex["evicted"]["gone_by_block"] <= head

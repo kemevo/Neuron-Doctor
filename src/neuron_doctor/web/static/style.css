@@ -266,3 +266,5 @@ td .mono, td a { white-space: nowrap; }
 .heat td.none { background: repeating-linear-gradient(45deg, var(--surface-2) 0 3px, var(--line) 3px 6px); }
 .hk-input { flex: 1; min-width: 260px; max-width: 560px; font: 13px var(--mono); padding: 9px 12px;
   border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); }
+.feature > .btn { align-self: flex-start; margin-top: auto; }
+.feature .mono { word-break: break-all; }

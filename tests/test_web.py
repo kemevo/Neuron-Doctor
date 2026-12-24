@@ -235,3 +235,15 @@ def test_rca_accuracy_is_served_without_the_event_list(client, tmp_path):
         {"totals": {"events": 2}, "subnets": [{"netuid": 1, "events_list": [{"x": 1}]}]}))
     r = c.get("/api/rca-accuracy").json()
     assert r["totals"]["events"] == 2 and "events_list" not in r["subnets"][0]
+
+
+def test_explore_gives_an_example_for_each_feature(client):
+    c, sim, snap = client
+    ex = c.get("/api/explore").json()
+    for key in ("healthy", "at_risk", "critical", "validator_stopped", "evicted", "coldkey",
+                "early_warning", "measured_subnets"):
+        assert key in ex
+    assert ex["coldkey"] is None or ex["coldkey"]["hotkeys_here"] >= 2
+    if ex["evicted"]:
+        assert ex["evicted"]["last_block"] < snap.block
+    assert c.get("/#/explore").status_code == 200

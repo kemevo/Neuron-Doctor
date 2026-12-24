@@ -199,6 +199,7 @@ async function home() {
     ex && ex.at_risk ? exChip(ex.at_risk, "At risk", "warn") : recorded("At risk", "warn"),
     ex && ex.critical ? exChip(ex.critical, "Critical", "critical") : recorded("Critical", "critical")];
   put(examples, el("span", { class: "muted small" }, "No hotkey? Try a live miner:"), chips.filter(Boolean),
+    el("a", { class: "chip", href: "#/explore" }, "Explore every feature →"),
     el("span", { class: "faint small" }, "Live examples are picked from the latest snapshot and change as the chain moves."));
 
   // KPIs
@@ -1102,6 +1103,73 @@ async function statusPage() {
     el("p", { class: "small faint mt" }, "Machine-readable: ", el("a", { href: "/api/health" }, "/api/health"), "."));
 }
 
+// ---------------------------------------------------------------- explore
+// Every feature with a real example, opened in the existing views. Nothing here
+// computes anything new: the examples come from /api/explore.
+async function explorePage() {
+  busy("Picking live examples…");
+  let ex, subs, acc;
+  try { [ex, subs, acc] = await Promise.all([api("explore"), api("subnets").catch(() => []), api("accuracy").catch(() => null)]); }
+  catch (e) { fail(e); return; }
+  const chk = (p, view, extra) => p ? "#/check/" + p.hotkey + "/" + p.netuid + (view ? "/" + view : "") + (extra ? "/" + extra : "") : null;
+  const where = (p, more) => p ? "SN" + p.netuid + (p.name ? " " + p.name : "") + (has(p.uid) ? " · UID " + p.uid : "") + (more ? " · " + more : "") : null;
+  const card = (title, q, text, href, example, fallback) => el("div", { class: "card feature" },
+    el("b", {}, title), el("i", {}, q), el("span", { class: "muted small" }, text),
+    example ? el("span", { class: "small mono" }, example) : el("span", { class: "small faint" }, fallback || "No live example right now."),
+    href ? el("a", { class: "btn small", href }, "Open →") : null);
+  const ago = (p) => p && has(p.collected_at) ? "picked from the snapshot of " + fmt.time(p.collected_at) : "";
+  const crit = ex.critical || ex.at_risk;
+  const measured = new Set(ex.measured_subnets || []);
+  const group = (title, cards) => [el("h2", {}, title), el("div", { class: "grid g3" }, cards)];
+  put(app,
+    el("div", { class: "eyebrow" }, "Live mainnet data"),
+    el("h1", { class: "page" }, "Explore Neuron Doctor"),
+    el("p", { class: "lead" }, "Every feature, each with a real example picked from the latest snapshots. Each card opens the real view. " +
+      "Examples change as the chain moves."),
+    group("Is my miner in trouble?", [
+      card("Diagnosis", "Where does it stand, and what should I do?", "Health, place in the eviction line, time left, likely causes with on-chain evidence.",
+        chk(crit), crit ? where(crit, crit.rank ? "place " + crit.rank + " of " + crit.candidates : "") : null),
+      card("Early warning", "Is a warning coming?", "The first reading of an eviction warning, shown on the web before the second reading confirms it.",
+        chk(ex.early_warning), ex.early_warning ? where(ex.early_warning) : null, "No unconfirmed warning on any subnet right now; see the at-risk diagnosis."),
+      card("Survival simulator", "How much do I need to improve?", "Place in line and time left if emission or the registration rate changed.",
+        chk(ex.at_risk || crit, "simulator"), where(ex.at_risk || crit)),
+      card("A healthy miner", "What does fine look like?", "The same diagnosis for a miner far back in the line with nothing wrong.",
+        chk(ex.healthy), where(ex.healthy))]),
+    group("Why did it change?", [
+      card("Validator X-Ray", "Who stopped scoring me?", "Every validator's weight on the miner now and a day earlier: who stopped, who reduced.",
+        chk(ex.validator_stopped, "xray"), ex.validator_stopped ? where(ex.validator_stopped, "validator " + fmt.short(ex.validator_stopped.validator) + " stopped") : null),
+      card("Compare", "How do I compare with others?", "The miner next to the subnet median, the top 10% and the miners just outside the warning zone.",
+        chk(ex.at_risk || ex.healthy, "compare"), where(ex.at_risk || ex.healthy)),
+      card("Timeline", "What happened, in order?", "Registration, immunity, drops, warnings and the eviction, with gaps in the data marked.",
+        chk(ex.evicted, "timeline"), ex.evicted ? where(ex.evicted, "evicted in the last day") : null)]),
+    group("What happened before?", [
+      card("Diagnosis at a past block", "What did it look like then?", "The diagnosis as it was at the last block the miner was registered; the link can be shared.",
+        ex.evicted ? chk(ex.evicted, "diagnosis", ex.evicted.last_block) : null, ex.evicted ? where(ex.evicted, "block " + ex.evicted.last_block) : null),
+      card("Real incident replay", "Could it have been seen coming?", "A real eviction, snapshot by snapshot, with the alerts the engine sent along the way.",
+        "#/replay", "recorded mainnet incident"),
+      card("Accuracy", "How far can I trust it?", "Every recorded eviction replayed, the frozen prospective test, and the root cause check.",
+        "#/accuracy", acc && acc.totals ? fmt.pct(acc.totals.recall, 1) + " of " + fmt.int(acc.totals.scored) + " evictions warned in advance (replay)" : null)]),
+    group("Whole subnet and owner", [
+      card("Coldkey portfolio", "How are all my miners doing?", "Every hotkey a coldkey owns on the recorded subnets, most at risk first.",
+        ex.coldkey ? "#/portfolio/" + ex.coldkey.coldkey : null, ex.coldkey ? where(ex.coldkey, ex.coldkey.hotkeys_here + " hotkeys") : null),
+      card("Data freshness", "Is the data up to date?", "When each subnet was last read, and any gaps.", "#/status", (subs.length || 0) + " subnets recorded"),
+      el("div", { class: "card feature" }, el("b", {}, "Subnet pages"), el("i", {}, "Who is next in line on a subnet?"),
+        el("span", { class: "muted small" }, "Eviction line, registrations by hour, early and confirmed warnings. Subnets without an accuracy report are marked."),
+        el("div", { class: "row" }, subs.map((x) => el("a", { class: "chip", href: "#/subnet/" + x.netuid,
+          title: measured.has(x.netuid) ? "accuracy measured" : "not yet measured" },
+          el("span", { class: "num" }, "SN" + x.netuid), measured.has(x.netuid) ? "" : " · not yet measured"))))]),
+    el("h2", {}, "Use it elsewhere"),
+    el("p", { class: "muted" }, "The same answers outside the browser, from this site's public API. Read-only; nothing to set up but uv."),
+    el("div", { class: "grid g2" },
+      el("div", { class: "card" }, el("b", {}, "Command line"),
+        copyBlock("uvx --from git+https://github.com/kemevo/Neuron-Doctor neuron-doctor ask " + (crit ? crit.hotkey : "<hotkey>"))),
+      el("div", { class: "card" }, el("b", {}, "AI agents (MCP)"),
+        copyBlock('{"mcpServers": {"neuron-doctor": {"command": "uvx", "args": [\n  "--from", "neuron-doctor[mcp] @ git+https://github.com/kemevo/Neuron-Doctor",\n  "neuron-doctor", "mcp"]}}}'))),
+    el("div", { class: "row mt" }, el("a", { class: "btn ghost small", href: "#/api" }, "API reference"),
+      el("a", { class: "btn ghost small", href: "#/integrations" }, "Telegram, Prometheus, Grafana")),
+    el("p", { class: "small faint mt" }, crit ? "Examples " + ago(crit) + "." : ""));
+}
+
 // ---------------------------------------------------------------- accuracy
 function barChart(rows, { max = 1, fmtv = (v) => fmt.pct(v), color = "accent", label = "" } = {}) {
   const W = 520, rowH = 30, L = 64, R = 70, H = rows.length * rowH + 8;
@@ -1311,6 +1379,7 @@ function route() {
   if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3], parts[4]);
   if (parts[0] === "subnet" && parts[1]) return subnetPage(parts[1]);
   if (parts[0] === "replay") return replay();
+  if (parts[0] === "explore") return explorePage();
   if (parts[0] === "accuracy") return accuracy();
   if (parts[0] === "integrations") return integrations();
   if (parts[0] === "api") return apiRef();
