@@ -247,3 +247,39 @@ def test_explore_gives_an_example_for_each_feature(client):
     if ex["evicted"]:
         assert ex["evicted"]["last_block"] < snap.block
     assert c.get("/#/explore").status_code == 200
+
+
+def test_front_end_never_appends_null_as_text():
+    """Native Element.append turns null into the text "null"; the app's own append()
+    helper skips it. Every view must use the helper."""
+    import re
+    from pathlib import Path
+
+    js = (Path(__file__).parent.parent / "src/neuron_doctor/web/static/app.js").read_text()
+    native = [m.group(0) for m in re.finditer(r"\b(\w+)\.append\(", js)
+              if m.group(1) != "parent"]
+    assert native == []
+
+
+def test_examples_are_served_stale_while_a_new_pick_runs(client, monkeypatch):
+    from neuron_doctor import service
+
+    c, _, _ = client
+    first = c.get("/api/explore").json()
+    calls = []
+    real = service.explore
+
+    def slow(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(service, "explore", slow)
+    t0 = time.time()
+    monkeypatch.setattr(time, "time", lambda: t0 + 3600)  # the cached pick is an hour old
+    again = c.get("/api/explore").json()
+    assert again == first  # answered at once from the old pick
+    for _ in range(100):
+        if calls:
+            break
+        time.sleep(0.01)
+    assert calls  # a fresh pick was started in the background

@@ -70,6 +70,7 @@ def create_app(
     replay_path: str | None = None,
     prospective_path: str | None = None,
     per_minute: int = 60,
+    warm_examples: bool = False,
 ):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import (
@@ -171,28 +172,66 @@ def create_app(
         return {int(x["netuid"]) for x in a.get("subnets", []) if "netuid" in x}
 
     cache: dict[str, tuple[float, Any]] = {}
+    refreshing: set[str] = set()
+    refresh_lock = threading.Lock()
+
+    def _explore_now() -> dict:
+        out = service.explore(store(), _measured_netuids())
+        out["measured_subnets"] = sorted(_measured_netuids())
+        return out
+
+    def _examples_now() -> dict:
+        return service.examples(store())
+
+    def stale_while_refreshing(key: str, compute, max_age: float = 600) -> Any:
+        """Serve the last answer at once; when it is older than ``max_age``, pick a
+        new one in one background thread (never two at a time for the same key).
+        Only the very first request after a start waits for the work."""
+        hit = cache.get(key)
+        if hit is None:
+            with refresh_lock:
+                hit = cache.get(key)
+                if hit is None:
+                    out = compute()
+                    cache[key] = (time.time(), out)
+                    return out
+        if time.time() - hit[0] >= max_age:
+            with refresh_lock:
+                start = key not in refreshing
+                refreshing.add(key)
+            if start:
+                def work():
+                    try:
+                        cache[key] = (time.time(), compute())
+                    except Exception:  # keep serving the old answer; next request retries
+                        pass
+                    finally:
+                        with refresh_lock:
+                            refreshing.discard(key)
+                threading.Thread(target=work, name=f"refresh-{key}", daemon=True).start()
+        return hit[1]
+
+    def warm() -> None:
+        # Pick the examples once after start, so the first visitor does not wait.
+        try:
+            stale_while_refreshing("explore", _explore_now)
+        except Exception:
+            pass
+
+    if warm_examples:
+        threading.Thread(target=warm, name="warm-explore", daemon=True).start()
 
     @app.get("/api/examples")
     def examples() -> dict:
         """One real healthy, at-risk and critical miner to try, from the latest snapshots."""
-        hit = cache.get("examples")
-        if hit and time.time() - hit[0] < 600:
-            return hit[1]
-        out = service.examples(store())
-        cache["examples"] = (time.time(), out)
-        return out
+        return stale_while_refreshing("examples", _examples_now)
 
     @app.get("/api/explore")
     def explore() -> dict:
-        """A real example for every feature, for the Explore page (picked from the
-        latest snapshots, refreshed every 10 minutes)."""
-        hit = cache.get("explore")
-        if hit and time.time() - hit[0] < 600:
-            return hit[1]
-        out = service.explore(store(), _measured_netuids())
-        out["measured_subnets"] = sorted(_measured_netuids())
-        cache["explore"] = (time.time(), out)
-        return out
+        """A real example for every feature, for the Explore page, picked from the
+        latest snapshots. Refreshed in the background every 10 minutes; the answer
+        says when it was picked."""
+        return stale_while_refreshing("explore", _explore_now)
 
     @app.get("/api/docs", include_in_schema=False)
     def docs():

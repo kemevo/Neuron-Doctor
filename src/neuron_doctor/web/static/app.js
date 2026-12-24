@@ -97,7 +97,7 @@ function icon(name) {
   };
   const s = svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
     "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
-  s.append(svg("path", { d: paths[name] }));
+  append(s, svg("path", { d: paths[name] }));
   return s;
 }
 
@@ -109,8 +109,8 @@ function gauge(score, label) {
     const a = Math.PI * (1 - frac), r = 78, cx = 90, cy = 92;
     return "M12 92 A78 78 0 0 1 " + (cx + r * Math.cos(a)).toFixed(2) + " " + (cy - r * Math.sin(a)).toFixed(2);
   };
-  s.append(svg("path", { d: arc(0.9999), fill: "none", stroke: "var(--line)", "stroke-width": 12, "stroke-linecap": "round" }));
-  if (score > 0) s.append(svg("path", { d: arc(Math.max(0.01, score / 100)), fill: "none",
+  append(s, svg("path", { d: arc(0.9999), fill: "none", stroke: "var(--line)", "stroke-width": 12, "stroke-linecap": "round" }));
+  if (score > 0) append(s, svg("path", { d: arc(Math.max(0.01, score / 100)), fill: "none",
     stroke: "var(--" + (sev === "critical" ? "bad" : sev) + ")", "stroke-width": 12, "stroke-linecap": "round" }));
   return el("div", { class: "gauge" }, s, el("div", { class: "val " + sev }, score), el("div", { class: "lbl" }, label));
 }
@@ -282,7 +282,7 @@ async function subnetPage(netuid) {
   const explorer = el("div", {}, el("p", { class: "muted skeleton" }, "Loading every neuron…"));
   const rules = el("div", {});
   const heat = el("div", {}, el("p", { class: "muted skeleton" }, "Loading registrations…"));
-  app.append(el("h2", {}, "Every neuron"), explorer, el("h2", {}, "When registrations happen"), heat, el("h2", {}, "Rule changes"), rules);
+  append(app, el("h2", {}, "Every neuron"), explorer, el("h2", {}, "When registrations happen"), heat, el("h2", {}, "Rule changes"), rules);
   api("subnet/" + netuid + "/registrations").then((r) => put(heat, registrationHeatmap(r))).catch((e) => put(heat, el("p", { class: "err" }, e.message)));
   api("subnet/" + netuid + "/neurons").then((t) => put(explorer, neuronExplorer(t))).catch((e) => put(explorer, el("p", { class: "err" }, e.message)));
   api("subnet/" + netuid + "/changes").then((c) => put(rules, ruleChanges(c))).catch((e) => put(rules, el("p", { class: "err" }, e.message)));
@@ -391,7 +391,7 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
     views[key][1](pick.netuid, hotkey, block).then((v) => put(body, v)).catch((e) => put(body, el("p", { class: "err" }, e.message)));
   };
   for (const [key, [label]] of Object.entries(views)) {
-    tabs.append(el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
+    append(tabs, el("button", { role: "tab", type: "button", "data-key": key, onclick: () => show(key) }, label));
   }
   put(app,
     el("div", { class: "eyebrow" }, pick.uid === "?" ? "subnet " + pick.netuid + " · not registered now" : pick.role + " · subnet " + pick.netuid + " · uid " + pick.uid),
@@ -440,7 +440,7 @@ async function diagView(netuid, hotkey, block) {
     el("a", { href: "#/check/" + hotkey + "/" + netuid + "/diagnosis" }, "View current status →")) : staleNote(d.data));
   if (r.level === "critical" || r.level === "warn") {
     const early = r.stage === "preliminary";
-    wrap.append(el("div", { class: "verdict " + r.level },
+    append(wrap, el("div", { class: "verdict " + r.level },
       el("b", {}, r.level === "critical" ? "Close to eviction: " : early ? "Early warning, not confirmed yet: " :
         "Eviction warning (confirmed): ", r.reason || ""),
       el("div", { class: "small" }, "Place " + r.rank + " of " + r.candidates + " in the eviction line" +
@@ -449,7 +449,7 @@ async function diagView(netuid, hotkey, block) {
         "agrees, the warning is confirmed and Telegram alerts go out. Over 15 days of recorded data, early warnings came about " +
         "40 minutes sooner than confirmed ones, and a few more of them turned out unnecessary.") : null));
   }
-  wrap.append(
+  append(wrap, 
     el("div", { class: "grid g2" },
       el("div", { class: "card row" }, gauge(opScore, "operational health"),
         el("p", { class: "small muted grow" }, "How the neuron itself is doing: published axon, validators scoring it, " +
@@ -470,16 +470,16 @@ async function diagView(netuid, hotkey, block) {
     el("p", { class: "small faint" }, "Data from block " + d.data.block + ", " + fmt.ago(d.data.age_minutes) +
       ". Time left is an estimate from the last three days' registration rate; registrations come in bursts, so read it as a rough guide."));
   if (d.actions && d.actions.length) {
-    wrap.append(el("h2", {}, "Recommended actions"),
+    append(wrap, el("h2", {}, "Recommended actions"),
       el("ol", { class: "actions" }, d.actions.map((a) => el("li", { class: "action " + (a.severity || "") },
         el("div", { class: "row" }, tag(a.kind === "context" ? "context" : "priority " + a.priority,
           a.kind === "context" ? "info" : a.severity), el("b", {}, a.title)),
         el("p", { class: "mt0" }, a.text)))));
   }
-  wrap.append(el("h2", {}, "Likely causes, with evidence"));
-  if (!d.causes.length) wrap.append(el("p", { class: "muted" }, "No cause stands out in the recorded data."));
+  append(wrap, el("h2", {}, "Likely causes, with evidence"));
+  if (!d.causes.length) append(wrap, el("p", { class: "muted" }, "No cause stands out in the recorded data."));
   for (const c of d.causes) {
-    wrap.append(el("div", { class: "cause " + c.confidence },
+    append(wrap, el("div", { class: "cause " + c.confidence },
       el("div", { class: "row spread" }, el("span", { class: "t" }, c.title),
         tag(c.confidence + " confidence", c.confidence === "high" ? "critical" : c.confidence === "medium" ? "warn" : "info")),
       el("p", { class: "muted mt0" }, c.explanation),
@@ -490,12 +490,12 @@ async function diagView(netuid, hotkey, block) {
   }
   const det = el("details", {}, el("summary", {}, "All findings (" + d.findings.length + ")"));
   for (const f of d.findings) {
-    det.append(el("div", { class: "finding" },
+    append(det, el("div", { class: "finding" },
       el("div", { class: "row" }, tag(f.severity, f.severity), el("b", {}, f.title)),
       el("div", { class: "ev" }, Object.entries(f.evidence).map(([k, v]) => el("span", {}, k + " ", el("b", {}, String(v))))),
       f.suggestion ? el("div", { class: "small muted" }, f.suggestion) : null));
   }
-  if (!d.findings.length) det.append(el("p", { class: "ok" }, "No problems found."));
+  if (!d.findings.length) append(det, el("p", { class: "ok" }, "No problems found."));
   append(wrap, el("h2", {}, "Evidence"), det, d.historical ? null : baselineBox(netuid, hotkey, d), shareBox(netuid, hotkey, d));
   return wrap;
 }
@@ -548,10 +548,10 @@ function baselineBox(netuid, hotkey, d) {
     const saved = JSON.parse(localStorage.getItem(key) || "null");
     put(box, el("summary", {}, "Personal baseline"));
     if (!saved) {
-      box.append(el("p", { class: "small muted" }, "Save this check before you change the miner, then come back to see what moved. It stays in this browser only."));
-      if (localStorage.getItem(oldKey)) box.append(el("p", { class: "small muted" }, "A baseline saved before 24 December used the old overall score, which is not comparable with operational health, so it is not shown. Save a new one."));
+      append(box, el("p", { class: "small muted" }, "Save this check before you change the miner, then come back to see what moved. It stays in this browser only."));
+      if (localStorage.getItem(oldKey)) append(box, el("p", { class: "small muted" }, "A baseline saved before 24 December used the old overall score, which is not comparable with operational health, so it is not shown. Save a new one."));
     } else {
-      box.append(el("p", { class: "small muted" }, "Saved " + new Date(saved.at).toLocaleString() + " at block " + saved.block + "."),
+      append(box, el("p", { class: "small muted" }, "Saved " + new Date(saved.at).toLocaleString() + " at block " + saved.block + "."),
         el("div", { class: "scroll" }, el("table", {},
           el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "Then"), el("th", { class: "num" }, "Now"))),
           el("tbody", {}, [["Operational health", saved.op, now.op], ["Eviction risk", saved.risk, now.risk], ["Place in line", saved.rank, now.rank],
@@ -559,7 +559,7 @@ function baselineBox(netuid, hotkey, d) {
             ["Incentive", saved.incentive, now.incentive]].map(([n, a, b]) => el("tr", {}, el("td", {}, n), cell(a), cell(b)))))),
         el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet median above."));
     }
-    box.append(el("div", { class: "row", style: null },
+    append(box, el("div", { class: "row", style: null },
       el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.setItem(key, JSON.stringify(now)); render(); } },
         saved ? "Replace baseline" : "Save baseline"),
       saved ? el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.removeItem(key); render(); } }, "Forget it") : null),
@@ -576,7 +576,7 @@ async function xrayView(netuid, hotkey) {
   if (x.baseline_blocks) {
     const ago = (b) => (x.block - b) * 12 / 3600;
     const from = ago(x.baseline_blocks[1]), to = ago(x.baseline_blocks[0]);
-    wrap.append(el("p", { class: "small muted" }, "Compared with " + fmt.hours(from) + " to " + fmt.hours(to) + " ago (blocks " +
+    append(wrap, el("p", { class: "small muted" }, "Compared with " + fmt.hours(from) + " to " + fmt.hours(to) + " ago (blocks " +
       x.baseline_blocks[0] + "–" + x.baseline_blocks[1] + "), now = block " + x.block +
       ". Weight is the share of each validator's weights that goes to this miner."),
       to < 23 ? el("p", { class: "notice" }, "Validator weights have been recorded only since 23 December 2026, so this compares with " +
@@ -585,7 +585,7 @@ async function xrayView(netuid, hotkey) {
   if (x.validators.length) {
     const max = Math.max(1e-9, ...x.validators.map((v) => Math.max(v.weight_before, v.weight_now)));
     const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
-    wrap.append(el("div", { class: "scroll" }, el("table", {},
+    append(wrap, el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
         el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},
@@ -598,9 +598,9 @@ async function xrayView(netuid, hotkey) {
         el("td", { class: "num" }, fmt.pct(v.share_of_previous_weight)),
         el("td", { class: "num" }, fmt.pct(v.share_now, 1)),
         el("td", { class: "small muted" }, v.reason || "")))))));
-    wrap.append(concentrationBlock(x), lossSimulator(x));
-  } else wrap.append(el("p", { class: "muted" }, "No validator weights recorded for this miner in the window."));
-  if (x.commit_reveal) wrap.append(el("p", { class: "notice" }, "This subnet uses commit-reveal, so weights on chain lag the validators' current scores."));
+    append(wrap, concentrationBlock(x), lossSimulator(x));
+  } else append(wrap, el("p", { class: "muted" }, "No validator weights recorded for this miner in the window."));
+  if (x.commit_reveal) append(wrap, el("p", { class: "notice" }, "This subnet uses commit-reveal, so weights on chain lag the validators' current scores."));
   sizeBars(wrap);
   return wrap;
 }
@@ -833,33 +833,33 @@ function rankChart(r, at, opts = {}) {
   const s = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img",
     "aria-label": "Place in the eviction line over time. The top of the chart is place 1, next to be evicted." });
   // risk zones
-  s.append(svg("rect", { x: L, width: W - L - R, y: T, height: y(1.5) - T, fill: "var(--bad)", "fill-opacity": .12 }));
-  s.append(svg("rect", { x: L, width: W - L - R, y: y(1.5), height: y(3.5) - y(1.5), fill: "var(--warn)", "fill-opacity": .1 }));
+  append(s, svg("rect", { x: L, width: W - L - R, y: T, height: y(1.5) - T, fill: "var(--bad)", "fill-opacity": .12 }));
+  append(s, svg("rect", { x: L, width: W - L - R, y: y(1.5), height: y(3.5) - y(1.5), fill: "var(--warn)", "fill-opacity": .1 }));
   if (!opts.mini) {
-    s.append(svg("text", { x: L + 8, y: T + 13 }, "critical zone (place 1)"));
-    s.append(svg("text", { x: L + 8, y: y(1.5) + 14 }, "warning zone (places 2–3)"));
+    append(s, svg("text", { x: L + 8, y: T + 13 }, "critical zone (place 1)"));
+    append(s, svg("text", { x: L + 8, y: y(1.5) + 14 }, "warning zone (places 2–3)"));
     for (const v of [1, 3, 10, 30, maxR].filter((v, k, a) => v <= maxR && a.indexOf(v) === k)) {
-      s.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }));
-      s.append(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, v === maxR && maxR >= 80 ? maxR + "+" : String(v)));
+      append(s, svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }));
+      append(s, svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, v === maxR && maxR >= 80 ? maxR + "+" : String(v)));
     }
-    s.append(svg("text", { x: 4, y: T + 2, class: "tick", "dominant-baseline": "hanging" }, ""));
+    append(s, svg("text", { x: 4, y: T + 2, class: "tick", "dominant-baseline": "hanging" }, ""));
     const step = Math.max(1, Math.floor(frames.length / 6));
     for (let i = 0; i < frames.length; i += step) {
       const edge = i === 0 ? "start" : i + step >= frames.length ? "end" : "middle";
-      s.append(svg("text", { x: x(i), y: H - 12, "text-anchor": edge, class: "tick" }, fmt.hm(frames[i].at)));
+      append(s, svg("text", { x: x(i), y: H - 12, "text-anchor": edge, class: "tick" }, fmt.hm(frames[i].at)));
     }
   }
   // the line, coloured by zone
   let d = "";
   ranks.forEach((v, i) => { if (v) d += (d && ranks[i - 1] ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); });
-  s.append(svg("path", { d, fill: "none", stroke: "var(--accent-2)", "stroke-width": opts.mini ? 2.5 : 2.2, "stroke-linejoin": "round" }));
+  append(s, svg("path", { d, fill: "none", stroke: "var(--accent-2)", "stroke-width": opts.mini ? 2.5 : 2.2, "stroke-linejoin": "round" }));
   // milestones
   const mark = (m, color, label, row) => {
     if (!m || m.i < 0) return;
-    s.append(svg("line", { x1: x(m.i), x2: x(m.i), y1: T, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }));
+    append(s, svg("line", { x1: x(m.i), x2: x(m.i), y1: T, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "3 3" }));
     if (opts.mini) return;
     const right = x(m.i) > W * 0.7;
-    s.append(svg("text", { x: x(m.i) + (right ? -8 : 8), y: y(3.5) + 18 + row * 16, fill: color, class: "lbl",
+    append(s, svg("text", { x: x(m.i) + (right ? -8 : 8), y: y(3.5) + 18 + row * 16, fill: color, class: "lbl",
       "text-anchor": right ? "end" : "start" }, label));
   };
   mark(marks.problem, "var(--accent-2)", "first problem", 3);
@@ -867,9 +867,9 @@ function rankChart(r, at, opts = {}) {
   mark(marks.critical, "var(--bad)", "critical", 1);
   mark(marks.gone, "var(--fg)", "deregistered", 0);
   if (!opts.mini) {
-    s.append(svg("line", { x1: x(at), x2: x(at), y1: T, y2: H - B, stroke: "var(--accent)", "stroke-width": 2 }));
+    append(s, svg("line", { x1: x(at), x2: x(at), y1: T, y2: H - B, stroke: "var(--accent)", "stroke-width": 2 }));
     const f = frames[at];
-    if (f.rank) s.append(svg("circle", { cx: x(at), cy: y(f.rank), r: 5, fill: "var(--accent)", stroke: "var(--bg)", "stroke-width": 2 }));
+    if (f.rank) append(s, svg("circle", { cx: x(at), cy: y(f.rank), r: 5, fill: "var(--accent)", stroke: "var(--bg)", "stroke-width": 2 }));
   }
   s.dataset.left = L; s.dataset.right = R; s.dataset.width = W;
   return s;
@@ -886,7 +886,7 @@ async function replay() {
   let speed = 2;
   const seg = el("div", { class: "seg", role: "group", "aria-label": "Playback speed" });
   for (const sp of speeds) {
-    seg.append(el("button", { type: "button", "aria-pressed": String(sp === speed), onclick: (e) => {
+    append(seg, el("button", { type: "button", "aria-pressed": String(sp === speed), onclick: (e) => {
       speed = sp; for (const b of seg.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
       if (timer) { stop(); start(); }
     } }, sp + "×"));
@@ -1178,10 +1178,10 @@ function barChart(rows, { max = 1, fmtv = (v) => fmt.pct(v), color = "accent", l
   const s = svg("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": label });
   rows.forEach(([name, v], k) => {
     const y0 = 4 + k * rowH, w = has(v) ? Math.max(2, (v / max) * (W - L - R)) : 0;
-    s.append(svg("text", { x: L - 10, y: y0 + 18, "text-anchor": "end", class: "tick" }, name));
-    s.append(svg("rect", { x: L, y: y0 + 6, width: W - L - R, height: 16, rx: 4, fill: "var(--line)" }));
-    s.append(svg("rect", { x: L, y: y0 + 6, width: w, height: 16, rx: 4, fill: "var(--" + color + ")" }));
-    s.append(svg("text", { x: L + w + 8, y: y0 + 18, class: "tick" }, has(v) ? fmtv(v) : "-"));
+    append(s, svg("text", { x: L - 10, y: y0 + 18, "text-anchor": "end", class: "tick" }, name));
+    append(s, svg("rect", { x: L, y: y0 + 6, width: W - L - R, height: 16, rx: 4, fill: "var(--line)" }));
+    append(s, svg("rect", { x: L, y: y0 + 6, width: w, height: 16, rx: 4, fill: "var(--" + color + ")" }));
+    append(s, svg("text", { x: L + w + 8, y: y0 + 18, class: "tick" }, has(v) ? fmtv(v) : "-"));
   });
   return s;
 }

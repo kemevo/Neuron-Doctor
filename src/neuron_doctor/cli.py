@@ -901,7 +901,8 @@ def web_cmd(
         raise typer.Exit(2)
     app_ = create_app(str(db), accuracy_path=str(accuracy) if accuracy else None,
                       replay_path=str(replay) if replay else None,
-                      prospective_path=str(prospective) if prospective else None)
+                      prospective_path=str(prospective) if prospective else None,
+                      warm_examples=True)
     uvicorn.run(app_, host=host, port=port, proxy_headers=True, log_level="warning")
 
 
