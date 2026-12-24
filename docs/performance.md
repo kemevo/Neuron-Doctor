@@ -107,3 +107,32 @@ the request right after the web container restarted.
 - Auto play, desktop: 76 s from step 1 to the end screen, of which 1 s waiting for data.
 - Time to step 1 ready: 1.76 s on the first visit after a deploy (new script and
   stylesheet; page HTML 482 ms), 0.94 s on a repeat visit (data 403 ms).
+
+## Timeline after the eviction-line cache (24 Dec 2026, 18:02-18:12 UTC)
+
+Same method and the same 16 SN13 miners as above, after commit fe26d71.
+
+| Timeline | Before | After | Target |
+|---|---|---|---|
+| First view P50 | 681 ms | 205 ms | < 400 ms |
+| First view P95 | 1,760 ms | 444 ms | < 800 ms |
+| Repeat P95 | 210 ms | 174 ms | < 250 ms |
+
+Inside the app (no network), a first timeline took a median 405 ms before and
+52 ms after, over 234 miners on SN13, SN32 and SN102 (current miners, miners that
+left, and hotkeys that registered more than once). Of the 234 answers, 232 were
+byte-for-byte the same on the first pass; the other two were the same when run
+again, most likely because a new snapshot arrived between the two calls.
+
+Where the time went before: reading about 133,000 neuron rows for a week of
+snapshots (~0.39 s) and working out the eviction line again for each one
+(~0.1 s); building the events took 2 ms. Now the web app keeps each snapshot's
+eviction line in memory (16 bits per UID) and reads only the miner's own ~500
+rows. The cache is filled for every subnet in the background after start
+(~0.45 s per subnet) and grows by one snapshot at a time.
+
+Cost: no new service, file or index. The web container used 85 MiB right after
+start and 131 MiB after the measurement run (limit 256 MiB; it used 110 MiB
+earlier in the day with an older uptime), so the cache and the answers kept in
+memory add tens of megabytes at most. The collector, forward test and frequent
+measurement experiment are untouched.
