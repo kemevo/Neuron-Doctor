@@ -79,3 +79,31 @@ Changes made: web container 0.5 → 1 CPU (1c7cbf4), subnet list kept for 30 s
 (4dfff8d), Server-Timing and per-answer Cache-Control (49d4fae), Explore draws
 at once and refreshes its examples in the background (ee64626, d324bde), tunnel
 over http2 (7dcea48; it did not change the latency).
+
+
+## Real page flows (24 Dec 2026, 14:37-14:48 UTC)
+
+What a visitor waits for on each view: the API calls the page makes, in the same
+order, timed from the server through Cloudflare to the public address. Sixteen SN13
+miners from the eviction line, one round every ~45 s to stay under the 60/min limit.
+"First" opens a new connection and asks for that miner for the first time; "repeat"
+asks for the same view again on a warm connection. Browser rendering and the static
+files are not included. No request failed or was rate-limited.
+
+| View | Calls | First P50 | First P95 | Repeat P50 | Repeat P95 |
+|---|---|---|---|---|---|
+| Diagnosis | find, subnets, diagnosis | 277 ms | 464 ms | 182 ms | 350 ms |
+| Timeline | find, subnets, timeline | 681 ms | 1,760 ms | 149 ms | 210 ms |
+| X-Ray | find, subnets, xray | 250 ms | 413 ms | 185 ms | 245 ms |
+| Explore | explore, subnets, accuracy (in parallel) | 106 ms | 694 ms | 105 ms | 187 ms |
+| Replay | replay | 62 ms | 158 ms | 46 ms | 242 ms |
+
+The first Timeline view of a miner is the slowest (it reads a week of snapshots);
+asking again is fast because the result is cached. Explore's first-round P95 includes
+the request right after the web container restarted.
+
+### Guided tour, in a browser (remote Chromium, same day)
+
+- Auto play, desktop: 76 s from step 1 to the end screen, of which 1 s waiting for data.
+- Time to step 1 ready: 1.76 s on the first visit after a deploy (new script and
+  stylesheet; page HTML 482 ms), 0.94 s on a repeat visit (data 403 ms).
