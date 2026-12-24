@@ -584,7 +584,7 @@ async function xrayView(netuid, hotkey, block) {
     append(wrap, el("p", { class: "small muted" }, "Compared with " + fmt.hours(from) + " to " + fmt.hours(to) + (block ? " before it" : " ago") + " (blocks " +
       x.baseline_blocks[0] + "–" + x.baseline_blocks[1] + "), " + (block ? "pinned" : "now") + " = block " + x.block +
       ". Weight is the share of each validator's weights that goes to this miner."),
-      to < 23 ? el("p", { class: "notice" }, "Validator weights have been recorded only since 23 December 2026, so this compares with " +
+      to < 23 && !block ? el("p", { class: "notice" }, "Validator weights have been recorded only since 23 December 2026, so this compares with " +
         fmt.hours(to) + " ago at most, not a full day yet. It moves to a 24-hour comparison by itself once the history is there.") : null);
   }
   if (x.validators.length) {
