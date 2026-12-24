@@ -303,3 +303,6 @@ td .mono, td a { white-space: nowrap; }
   .tour-title { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .tour-bar i { transition: none; } }
+.debug-log { position: fixed; top: 64px; right: 8px; z-index: 40; max-width: 46vw; max-height: 40vh; overflow: auto;
+  background: var(--surface); border: 1px solid var(--bad); font-size: 11px; padding: 6px; white-space: pre-wrap; }
+.debug-log:empty { display: none; }

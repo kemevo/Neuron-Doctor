@@ -1728,5 +1728,19 @@ function route() {
   if (parts[0] === "portfolio" && parts[1]) return portfolioPage(parts[1]);
   return home();
 }
+// ?debug=1 lists page errors, rejected promises, policy violations and console
+// warnings in a box on the page. Nothing is sent anywhere.
+if (/[?&]debug=1/.test(location.search)) {
+  const box = el("pre", { class: "debug-log" });
+  document.body.appendChild(box);
+  const log = (kind, text) => { box.textContent += kind + ": " + text + "\n"; };
+  window.addEventListener("error", (e) => log("error", e.message + " @ " + (e.filename || "") + ":" + (e.lineno || "")));
+  window.addEventListener("unhandledrejection", (e) => log("rejection", String(e.reason && (e.reason.stack || e.reason))));
+  document.addEventListener("securitypolicyviolation", (e) => log("csp", e.violatedDirective + " " + (e.blockedURI || "") + " " + (e.sourceFile || "") + ":" + (e.lineNumber || "")));
+  for (const k of ["error", "warn"]) {
+    const orig = console[k].bind(console);
+    console[k] = (...a) => { log("console." + k, a.map(String).join(" ")); orig(...a); };
+  }
+}
 window.addEventListener("hashchange", route);
 route();
