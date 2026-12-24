@@ -496,7 +496,7 @@ async function diagView(netuid, hotkey, block) {
       f.suggestion ? el("div", { class: "small muted" }, f.suggestion) : null));
   }
   if (!d.findings.length) det.append(el("p", { class: "ok" }, "No problems found."));
-  wrap.append(el("h2", {}, "Evidence"), det, d.historical ? null : baselineBox(netuid, hotkey, d), shareBox(netuid, hotkey, d));
+  append(wrap, el("h2", {}, "Evidence"), det, d.historical ? null : baselineBox(netuid, hotkey, d), shareBox(netuid, hotkey, d));
   return wrap;
 }
 
