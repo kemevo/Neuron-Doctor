@@ -308,4 +308,21 @@ td .mono, td a { white-space: nowrap; }
 .debug-log { position: fixed; top: 64px; right: 8px; z-index: 40; max-width: 46vw; max-height: 40vh; overflow: auto;
   background: var(--surface); border: 1px solid var(--bad); font-size: 11px; padding: 6px; white-space: pre-wrap; }
 .debug-log:empty { display: none; }
-@media (max-width: 700px) { .xray-table td, .xray-table th { white-space: nowrap; } }
+/* X-Ray on a phone: one card per validator instead of an eight-column table that
+   has to be scrolled sideways. Name and status on top, the bars, then four figures. */
+@media (max-width: 700px) {
+  .xray-table thead { display: none; }
+  .xray-table, .xray-table tbody { display: block; }
+  .xray-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; padding: 12px 14px;
+    border-bottom: 1px solid var(--line); }
+  .scroll .xray-table tr:last-child { border-bottom: 0; }
+  .xray-table td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .xray-table td.x-who { grid-row: 1; grid-column: 1; }
+  .xray-table td.x-status { grid-row: 1; grid-column: 2; justify-self: end; align-self: start; }
+  .xray-table td.x-bars, .xray-table td.x-why { grid-column: 1 / -1; }
+  .xray-table td.x-empty { display: none; }
+  .xray-table td.x-fig { font: 14px var(--mono); }
+  .xray-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted);
+    font: 500 11px var(--sans); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+  .xray-table .bars { min-width: 0; }
+}

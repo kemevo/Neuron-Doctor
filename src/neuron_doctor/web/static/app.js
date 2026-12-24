@@ -611,15 +611,17 @@ async function xrayView(netuid, hotkey, block) {
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
         el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},
-        el("td", {}, "UID " + v.uid, el("div", { class: "mono faint small" }, fmt.short(v.hotkey))),
-        el("td", {}, el("div", { class: "bars", title: "grey = earlier, blue = now" },
-          el("div", { class: "bar then" }, el("i", { style: null, "data-w": v.weight_before / max })),
+        // On a phone each row becomes a small card; data-label names the figure there.
+        el("td", { class: "x-who" }, "UID " + v.uid, el("div", { class: "mono faint small" }, fmt.short(v.hotkey))),
+        el("td", { class: "x-bars", "data-label": "Weight, earlier (grey) and now (blue)" }, el("div", { class: "bars", title: "grey = earlier, blue = now" },
+          el("div", { class: "bar then" }, el("i", { "data-w": v.weight_before / max })),
           el("div", { class: "bar" }, el("i", { "data-w": v.weight_now / max })))),
-        el("td", { class: "num" }, v.weight_before.toFixed(4)), el("td", { class: "num" }, v.weight_now.toFixed(4)),
-        el("td", {}, tag(v.status, sevs[v.status])),
-        el("td", { class: "num" }, fmt.pct(v.share_of_previous_weight)),
-        el("td", { class: "num" }, fmt.pct(v.share_now, 1)),
-        el("td", { class: "small muted" }, v.reason || "")))))));
+        el("td", { class: "num x-fig", "data-label": "Weight earlier" }, v.weight_before.toFixed(4)),
+        el("td", { class: "num x-fig", "data-label": "Weight now" }, v.weight_now.toFixed(4)),
+        el("td", { class: "x-status" }, tag(v.status, sevs[v.status])),
+        el("td", { class: "num x-fig", "data-label": "Support earlier" }, fmt.pct(v.share_of_previous_weight)),
+        el("td", { class: "num x-fig", "data-label": "Support now" }, fmt.pct(v.share_now, 1)),
+        v.reason ? el("td", { class: "small muted x-why" }, v.reason) : el("td", { class: "x-why x-empty" })))))));
     append(wrap, concentrationBlock(x), lossSimulator(x));
   } else append(wrap, el("p", { class: "muted" }, "No validator weights recorded for this miner in the window."));
   if (x.commit_reveal) append(wrap, el("p", { class: "notice" }, "This subnet uses commit-reveal, so weights on chain lag the validators' current scores."));
