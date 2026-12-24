@@ -37,6 +37,23 @@ CLOSE_TITLES = {
 }
 
 
+def _immunity_close(report: HealthReport) -> tuple[str, str]:
+    """Title and severity when the immunity warning closes. Immunity running out is
+    not good news (the neuron can now be evicted), so it is a warning with its
+    place in line; immunity that no longer ends within a day is good news."""
+    m = report.metrics or {}
+    left = m.get("immunity_blocks_left") or 0
+    if left > 0:
+        return (f"Immunity no longer ends within a day ({left} blocks left)", "info")
+    rank, cands, eta = m.get("eviction_rank"), m.get("eviction_candidates"), m.get(
+        "eviction_eta_hours")
+    where = ""
+    if rank:
+        where = f" (number {rank}" + (f" of {cands}" if cands else "") + " in line"
+        where += f", about {eta:.1f} h at the recent registration rate)" if eta else ")"
+    return CLOSE_TITLES["IMMUNITY_ENDING"] + where, "warn"
+
+
 @dataclass
 class Alert:
     kind: str  # open | escalate | close | subnet_wide | preliminary
@@ -179,11 +196,14 @@ class AlertEngine:
                 finding = st.open.pop(code)
                 st.absent.pop(code)
                 title = CLOSE_TITLES.get(code, f"Resolved: {finding.title}")
+                severity = "info"
                 if code == "EVICTION_RISK":
                     rank = report.metrics.get("eviction_rank")
                     now = f"now number {rank} in line" if rank else "now immune"
                     title = f"No longer close to eviction ({now})"
-                out.append(Alert("close", report.netuid, report.hotkey, code, "info",
+                elif code == "IMMUNITY_ENDING":
+                    title, severity = _immunity_close(report)
+                out.append(Alert("close", report.netuid, report.hotkey, code, severity,
                                  report.block, at, title))
         return out
 

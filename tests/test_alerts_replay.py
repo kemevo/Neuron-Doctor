@@ -154,3 +154,46 @@ def test_codes_dropping_out_one_by_one_send_no_new_notice():
         n.w_in_count = 4
     assert eng.subnet_notice(snap, 0) == [] and eng.subnet_notice(snap, 0) == []
     assert eng.subnet_problems(snap.netuid) == {"ZERO_INCENTIVE", "LOW_INCENTIVE"}
+
+
+def _immunity(left):
+    from neuron_doctor.health import Finding
+
+    return Finding("IMMUNITY_ENDING", "warn", "Immunity ends in less than a day",
+                   {"blocks_left": left})
+
+
+def test_immunity_running_out_closes_as_a_warning_with_the_place_in_line():
+    from neuron_doctor.monitor import format_alert
+
+    eng = AlertEngine()
+    for b in (1, 2):
+        eng.evaluate(HealthReport(102, "5hk", b, "miner", 3, [_immunity(100)], {}), 0)
+    eng.evaluate(HealthReport(102, "5hk", 3, "miner", 3, [], {"immunity_blocks_left": 0}), 0)
+    closed = eng.evaluate(HealthReport(102, "5hk", 4, "miner", 3, [], {
+        "immunity_blocks_left": 0, "eviction_rank": 12, "eviction_candidates": 214,
+        "eviction_eta_hours": 7.5}), 0)
+    assert closed[0].kind == "close" and closed[0].severity == "warn"
+    text = format_alert(closed[0], None)
+    assert text.startswith("🟠") and "number 12 of 214 in line, about 7.5 h" in text
+
+
+def test_immunity_that_no_longer_ends_soon_closes_as_good_news():
+    eng = AlertEngine()
+    for b in (1, 2):
+        eng.evaluate(HealthReport(102, "5hk", b, "miner", 3, [_immunity(100)], {}), 0)
+    eng.evaluate(HealthReport(102, "5hk", 3, "miner", 3, [], {"immunity_blocks_left": 9000}), 0)
+    closed = eng.evaluate(
+        HealthReport(102, "5hk", 4, "miner", 3, [], {"immunity_blocks_left": 9000}), 0)
+    assert closed[0].severity == "info" and "no longer ends within a day" in closed[0].title
+
+
+def test_a_deregistered_hotkey_gets_no_immunity_message():
+    from neuron_doctor.health import Finding
+
+    eng = AlertEngine()
+    for b in (1, 2):
+        eng.evaluate(HealthReport(102, "5hk", b, "miner", 3, [_immunity(100)], {}), 0)
+    gone = Finding("NOT_REGISTERED", "critical", "Hotkey is not registered", {})
+    out = eng.evaluate(HealthReport(102, "5hk", 3, "miner", None, [gone], {}), 0)
+    assert all(a.code != "IMMUNITY_ENDING" for a in out)

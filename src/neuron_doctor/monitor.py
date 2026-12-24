@@ -34,7 +34,7 @@ def format_alert(alert: Alert, target: WatchTarget | None, extra: list[str] = ()
         "open": f"{icon} {who}: {alert.title}",
         "preliminary": f"🟡 {who}: early warning, not confirmed yet: {alert.title}",
         "escalate": f"{icon} {who}: now critical: {alert.title}",
-        "close": f"🟢 {who}: {alert.title}",
+        "close": f"{'🟠' if alert.severity == 'warn' else '🟢'} {who}: {alert.title}",
         "subnet_wide": f"🟠 subnet {alert.netuid}: {alert.title}",
         "rules_changed": f"⚙️ subnet {alert.netuid}: {alert.title}",
     }[alert.kind]
