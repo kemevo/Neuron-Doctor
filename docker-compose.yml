@@ -148,7 +148,9 @@ services:
     container_name: neuron-doctor-tunnel
     profiles: ["web"]
     restart: unless-stopped
-    command: ["tunnel", "--no-autoupdate", "run"]
+    # http2 over TCP: on this server the QUIC (UDP) connections answered with
+    # 0.2-4 s of jitter even for a static file (measured 24 Dec 2026).
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on: [web]
