@@ -21,12 +21,12 @@ of a miner's drop with on-chain evidence, shows its place in the eviction line
 and the time left, and alerts on Telegram. On 4,474 real evictions it warned
 92% beforehand, a median 1.3-2 hours ahead.
 
-## Go-to-market (290 characters)
+## Go-to-market (277 characters)
 
 First users are miner operators on the subnets we record, reached through
 subnet Discords and the free live site, which needs no install. Teams that run
-many hotkeys self-host the Docker image with Telegram alerts. Next: more
-subnets, alerts for visitors, and a paid hosted tier for fleets.
+many hotkeys self-host the Docker image with Telegram alerts. Next: on-demand
+checks for any subnet and a published package.
 
 ## What makes it different (261 characters)
 
@@ -34,3 +34,21 @@ It is the only tool we found that measures its own eviction warnings against
 what really happened: a 15-day replay plus a frozen prospective test that logs
 each warning when it is made. The numbers, including the weak subnet 13, are
 public on the accuracy page.
+
+## HackQuest project page: suggested updates
+
+Compared with the page as published on 24 December 2026 (it matches the texts
+written that morning). The page is the owner's to change; these are only
+suggestions.
+
+| Field | Now | Suggested |
+| --- | --- | --- |
+| Description, measured paragraph | "about 15 days of mainnet data on five subnets" | "about 15 days of mainnet data on five subnets (eight are recorded now; the three added on 24 December are not measured yet)" |
+| Description, features | no mention of early warnings or install | add: "an early warning on the web one snapshot before the confirmed alert" and "`neuron-doctor ask <hotkey>` and an MCP server answer from the live site with nothing to set up" |
+| Progress, Done | ends with "public API, MCP server" | add: "early warnings, eight recorded subnets including the judges' 114, 44 and 80, ask/MCP against the live site, release workflow" |
+| Progress, In progress | "more subnets, one-command install, measuring how often the root cause analysis is right, prospective test results, final video" | "on-demand checks for any subnet, PyPI and Docker release, root cause accuracy (first results 26 December), prospective test results, final video" |
+| Prize track | not shown on the page | check that Developer Tools and Infrastructure is selected |
+| Demo video | heading present, no player found in the page text | open the page and check that the video plays |
+
+The figures (92%, 4,474, 88%) are still the current replay figures. Update
+them before the final submission if the accuracy page shows newer ones.
