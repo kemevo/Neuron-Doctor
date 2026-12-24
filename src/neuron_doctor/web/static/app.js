@@ -1139,11 +1139,40 @@ function prospectiveBlock(p) {
       commit ? el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/tree/" + p.engine_commit, rel: "noopener" }, "Frozen rules on GitHub") : null)];
 }
 
+// Root cause analysis against a weight-level attribution of each drop.
+function rcaBlock(r) {
+  if (!r || !r.totals) return null;
+  const t = r.totals;
+  const names = { subnet: "whole subnet dropped", validators_stopped: "validators stopped weighting it", share_fell: "smaller share from the same validators" };
+  const pc = t.per_class || {};
+  return [el("h2", {}, "Why earnings dropped: is the named cause right?"),
+    el("p", { class: "muted" }, "Every time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run as the site would run it, and its first " +
+      "drop cause compared with a separate calculation on the same snapshots: how much of the drop the subnet's total explains, and how much of the miner's lost " +
+      "stake-weighted support came from validators that stopped weighting it. Both read the same chain data, so this checks that the analysis names the reason " +
+      "the weights point to, not what the operator knew."),
+    el("div", { class: "grid g4" },
+      kpi(fmt.pct(t.right_when_answered), "right when it names a cause: " + fmt.int(Math.round((t.right_when_answered || 0) * t.answered)) + " of " + fmt.int(t.answered), t.right_when_answered >= 0.8 ? "ok" : ""),
+      kpi(fmt.pct(t.coverage), "drops given a cause at all (" + fmt.int(t.answered) + " of " + fmt.int(t.events) + ")"),
+      kpi(fmt.pct(t.right_of_all), "right out of every drop, counting no answer as wrong"),
+      kpi(fmt.pct(t.majority_baseline), "a guess that always names the most common reference (" + (names[t.majority_reference] || "-") + ")")),
+    el("div", { class: "scroll mt" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Reference cause", "Drops", "Named by the diagnosis", "Right when named", "Found"].map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
+      el("tbody", {}, Object.keys(names).map((c) => el("tr", {}, el("td", {}, names[c]),
+        el("td", { class: "num" }, fmt.int((pc[c] || {}).reference_events)), el("td", { class: "num" }, fmt.int((pc[c] || {}).named)),
+        el("td", { class: "num" }, fmt.pct((pc[c] || {}).precision)), el("td", { class: "num" }, fmt.pct((pc[c] || {}).recall))))))),
+    el("p", { class: "small muted" }, "Generated " + (r.generated_at || "") + ". The support model follows the real change in share with a correlation of " +
+      (has(t.support_tracks_share) ? t.support_tracks_share.toFixed(2) : "-") + ". " +
+      "Full method: docs/rca-accuracy.md on GitHub."),
+    el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/rca-accuracy", download: "neuron-doctor-rca-accuracy.json" }, "Download JSON"),
+      el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/rca-accuracy.md", rel: "noopener" }, "Method on GitHub"))];
+}
+
 async function accuracy() {
   busy("Loading the accuracy report…");
   let a;
   let pro = null;
-  try { [a, pro] = await Promise.all([api("accuracy"), api("prospective").catch(() => null)]); } catch (e) { fail(e); return; }
+  let rca = null;
+  try { [a, pro, rca] = await Promise.all([api("accuracy"), api("prospective").catch(() => null), api("rca-accuracy").catch(() => null)]); } catch (e) { fail(e); return; }
   const subs = a.subnets || [];
   const judged = subs.reduce((t, s) => t + (s.eviction_warnings_judged || 0), 0);
   const unneeded = subs.reduce((t, s) => t + (s.unnecessary_warnings || 0), 0);
@@ -1191,6 +1220,7 @@ async function accuracy() {
       ") and precision " + fmt.pct(a.matched_by_hotkey.precision_alerts, 1) + " per alert / " + fmt.pct(a.matched_by_hotkey.precision_incidents, 1) +
       " per incident.") : null,
     prospectiveBlock(pro),
+    rcaBlock(rca),
     Object.keys(excluded).length ? [el("h2", {}, "Left out of the score"),
       el("ul", {}, Object.entries(excluded).map(([k, v]) => el("li", {}, el("b", { class: "num" }, v), " " + (reasons[k] || fmt.code(k)))))] : null,
     el("h2", {}, "Method and limits"),

@@ -226,3 +226,12 @@ def test_subnets_say_whether_the_accuracy_report_covers_them(client):
     s = c.get("/api/subnets").json()[0]
     assert s["accuracy_measured"] is False  # the fixture's report has no subnets
     assert s["recorded_since"] is not None
+
+
+def test_rca_accuracy_is_served_without_the_event_list(client, tmp_path):
+    c, _, _ = client
+    assert c.get("/api/rca-accuracy").status_code == 404
+    (tmp_path / "rca-accuracy.json").write_text(json.dumps(
+        {"totals": {"events": 2}, "subnets": [{"netuid": 1, "events_list": [{"x": 1}]}]}))
+    r = c.get("/api/rca-accuracy").json()
+    assert r["totals"]["events"] == 2 and "events_list" not in r["subnets"][0]

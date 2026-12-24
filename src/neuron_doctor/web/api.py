@@ -305,6 +305,16 @@ def create_app(
         """Replay of every recorded deregistration: recall, precision, lead time."""
         return static_json(accuracy_path, "accuracy report")
 
+    @app.get("/api/rca-accuracy")
+    def rca_accuracy() -> Any:
+        """How often root cause analysis names the reason for a miner's emission drop,
+        against a weight-level attribution of each drop (summary only)."""
+        path = str(Path(accuracy_path).parent / "rca-accuracy.json") if accuracy_path else None
+        data = static_json(path, "root cause accuracy report")
+        for s in data.get("subnets", []):
+            s.pop("events_list", None)
+        return data
+
     @app.get("/api/prospective")
     def prospective() -> Any:
         """The prospective test: warnings logged when made by frozen rules, scored later."""
