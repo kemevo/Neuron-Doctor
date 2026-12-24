@@ -107,7 +107,7 @@ def test_historical_diagnosis_and_missing_block(client):
     old = c.get(f"/api/diagnosis/{sim.netuid}/{hk}?block={first + 1000}").json()
     assert old["historical"]["block"] <= first + 1000 and old["block"] < snap.block
     gone = c.get(f"/api/diagnosis/{sim.netuid}/{hk}?block={first - 1}")
-    assert gone.status_code == 404 and "retention" in gone.json()["detail"]
+    assert gone.status_code == 404 and "recording starts at block" in gone.json()["detail"]
 
 
 def test_registration_endpoint(client):

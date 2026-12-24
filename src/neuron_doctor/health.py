@@ -73,13 +73,16 @@ class HealthReport:
 
         critical / warn: an eviction warning is open with that severity;
         watch: in the first tenth of the line without a warning;
-        low: further back; immune: still protected; none: not registered.
+        low: further back; immune: still protected; evicted: seen registered
+        earlier and gone now; not_registered: not on the subnet in the data.
         """
         m = self.metrics or {}
         f = next((f for f in self.findings if f.code == "EVICTION_RISK"), None)
         rank, cands = m.get("eviction_rank"), m.get("eviction_candidates")
         if self.uid is None:
-            level = "none"
+            gone = next((f for f in self.findings if f.code == "NOT_REGISTERED"), None)
+            seen = gone.evidence.get("last_seen_block") if gone is not None else None
+            level = "evicted" if seen else "not_registered"
         elif f is not None:
             level = f.severity if f.severity in (CRITICAL, WARN) else "watch"
         elif not rank:
@@ -138,16 +141,24 @@ def check(
             if s.by_hotkey(hotkey) is not None:
                 last_seen = s.block
                 break
-        findings.append(
-            Finding(
-                "NOT_REGISTERED",
-                CRITICAL,
-                "Hotkey is not registered on this subnet",
+        if last_seen is not None:
+            # Seen registered in an earlier snapshot and gone now: on Bittensor that
+            # means a new registration took its UID.
+            finding = Finding(
+                "NOT_REGISTERED", CRITICAL,
+                f"Evicted: last seen registered at block {last_seen}, gone by block {snap.block}",
                 {"block": snap.block, "last_seen_block": last_seen},
-                "If it was registered before, it was evicted: register again only after "
-                "fixing the cause, or it will be evicted again once immunity ends.",
+                "A new registration took its UID. Register again only after fixing why "
+                "its emission was the lowest, or it will be evicted again once immunity ends.",
             )
-        )
+        else:
+            finding = Finding(
+                "NOT_REGISTERED", CRITICAL, "Hotkey is not registered on this subnet",
+                {"block": snap.block, "last_seen_block": None},
+                "It is not registered in the recorded data. If it was registered before "
+                "the recording started, it was evicted.",
+            )
+        findings.append(finding)
         return HealthReport(snap.netuid, hotkey, snap.block, role, None, findings, {})
 
     role = infer_role(n, role)

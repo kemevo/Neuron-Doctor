@@ -217,8 +217,11 @@ def _print_report(report) -> None:
     risk = report.eviction_risk
     rc = {"critical": "red", "warn": "yellow", "watch": "yellow"}.get(risk["level"], "green")
     place = (f" (place {risk['rank']} of {risk['candidates']})" if risk["rank"] else "")
-    console.print(f"operational health [{color}]{report.operational_score}/100[/{color}] · "
-                  f"eviction risk [{rc}]{risk['level']}[/{rc}]{place}")
+    if report.uid is None:
+        console.print(f"[red]{risk['level'].replace('_', ' ')}[/red]")
+    else:
+        console.print(f"operational health [{color}]{report.operational_score}/100[/{color}] · "
+                      f"eviction risk [{rc}]{risk['level']}[/{rc}]{place}")
     for f in report.findings:
         c = {"critical": "red", "warn": "yellow", "info": "cyan"}[f.severity]
         console.print(f"[{c}]{f.severity.upper():8}[/{c}] {f.code}: {f.title}")

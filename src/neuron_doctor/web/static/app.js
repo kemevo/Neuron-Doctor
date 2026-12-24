@@ -353,9 +353,9 @@ async function check(hotkey, netuidWanted, tabWanted, blockWanted) {
   busy("Looking for this hotkey on the recorded subnets…");
   let found;
   try { found = await api("find/" + hotkey); } catch (e) { fail(e); return; }
-  const atBlockFirst = /^\d+$/.test(blockWanted || "") && /^\d+$/.test(netuidWanted || "");
-  if (!found.length && atBlockFirst) {
-    // A link to a past moment: the hotkey may have been evicted since.
+  if (!found.length && /^\d+$/.test(netuidWanted || "")) {
+    // A link to one subnet (or to a past moment there): the hotkey may have been
+    // evicted since, and the diagnosis and timeline still say what happened.
     found = [{ netuid: +netuidWanted, uid: "?", role: "neuron" }];
   }
   if (!found.length) {
@@ -400,9 +400,16 @@ async function diagView(netuid, hotkey, block) {
   const m = d.metrics || {};
   const r = d.eviction_risk || { level: "none" };
   const opScore = has(d.operational_score) ? d.operational_score : d.score;
-  const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", none: "not registered" };
-  const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", none: "" };
+  const riskText = { critical: "critical", warn: "at risk", watch: "watch", low: "low", immune: "immune", evicted: "evicted", not_registered: "not registered" };
+  const riskSev = { critical: "critical", warn: "warn", watch: "warn", low: "ok", immune: "ok", evicted: "critical", not_registered: "" };
   const eta = has(m.eviction_eta_hours) ? "≈ " + fmt.hours(m.eviction_eta_hours) : null;
+  if (!d.registered) {
+    // Gone: no health score to show, only what happened and when.
+    return el("div", { class: "stack" }, el("div", { class: "verdict critical" }, el("b", {}, d.headline)),
+      el("p", { class: "muted" }, (d.findings[0] && d.findings[0].suggestion) || ""),
+      el("div", { class: "row" }, el("a", { class: "btn ghost", href: "#/check/" + hotkey + "/" + netuid + "/timeline" }, "Timeline up to the eviction"),
+        el("a", { class: "btn ghost", href: "#/subnet/" + netuid }, "Subnet overview")));
+  }
   const wrap = el("div", { class: "stack" }, d.historical ? el("div", { class: "notice" },
     el("b", {}, "Historical diagnosis · block " + fmt.int(d.historical.block)),
     " · recorded " + fmt.time(d.historical.collected_at) + (d.historical.requested_block !== d.historical.block ?
@@ -493,7 +500,7 @@ function shareBox(netuid, hotkey, d) {
     a.click(); URL.revokeObjectURL(a.href);
   };
   return el("details", {}, el("summary", {}, "Share this diagnosis"),
-    el("p", { class: "small muted" }, "The block link keeps showing this moment for as long as the snapshot is kept; the live link always shows the latest data."),
+    el("p", { class: "small muted" }, "The block link keeps showing this moment; the live link always shows the latest data."),
     el("div", { class: "row" }, btn("Copy live link", () => copy(base)), btn("Copy link at block " + d.block, () => copy(base + "/" + d.block)),
       btn("Copy Markdown report", () => copy(md)), btn("Download JSON", json)));
 }

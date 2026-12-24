@@ -90,3 +90,29 @@ def test_http_client_logs_cannot_leak_the_token():
 
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
     assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING
+
+
+def test_an_evicted_target_is_called_evicted_without_a_health_line(tmp_path):
+    from neuron_doctor import service
+
+    sim = SimulatedSubnet(registrations_every=200, immunity_period=300, decay_blocks=300)
+    hk = sim.make_dark(15, sim.start_block)
+    store = Store(tmp_path / "db.sqlite")
+    notifier = LogNotifier()
+    mon = Monitor(store, [WatchTarget(sim.netuid, hk, "my-miner")], notifier, daily_report=False)
+    gone_at = None
+    for _ in range(200):
+        store.save(sim.snapshot())
+        mon.poll()
+        if gone_at is None and sim.snapshot().by_hotkey(hk) is None:
+            gone_at = sim.block
+        sim.advance(100)
+        if gone_at and sim.block > gone_at + 300:
+            break
+    assert gone_at, "the dark miner should have been evicted"
+    msg = next(m for m in notifier.sent if "NOT_REGISTERED" in m)
+    assert "Evicted: last seen registered at block" in msg
+    assert "operational health" not in msg and "eviction risk none" not in msg
+    d = service.diagnosis(store, sim.netuid, hk)
+    assert d["registered"] is False and d["eviction_risk"]["level"] == "evicted"
+    assert d["headline"].startswith("Evicted:")

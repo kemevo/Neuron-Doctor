@@ -140,7 +140,7 @@ class Monitor:
         out = []
         for a, t in alerts:
             extra = []
-            if a.kind in {"open", "escalate"} and t is not None:
+            if a.kind in {"open", "escalate"} and t is not None and a.code != "NOT_REGISTERED":
                 try:
                     d = diagnose(snap, t.hotkey, history, role=t.role)
                 except Exception:  # noqa: BLE001 - the alert matters more than its RCA

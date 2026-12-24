@@ -167,7 +167,8 @@ def lookup(store: Store, address: str) -> dict[str, Any]:
             "subnets_searched": store.netuids()}
 
 
-RISK_ORDER = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "none": 5}
+RISK_ORDER = {"critical": 0, "warn": 1, "watch": 2, "low": 3, "immune": 4, "evicted": 5,
+              "not_registered": 6}
 
 
 def _neuron_rows(store: Store, snap, neurons, data_status: str) -> list[dict[str, Any]]:
@@ -340,8 +341,10 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
     snap = store.latest(netuid, at_or_before=block)
     if snap is None:
         if block is not None:
-            return {"error": f"no snapshot of subnet {netuid} at or before block {block} is "
-                             "kept; older snapshots are removed after the retention period",
+            first = store.blocks(netuid)[:1]
+            return {"error": f"no snapshot of subnet {netuid} at or before block {block}: "
+                             + (f"the recording starts at block {first[0]}" if first
+                                else "nothing is recorded for it"),
                     "missing_block": block}
         return {"error": f"no recorded data for subnet {netuid}"}
     history = store.sample(netuid, snap.block - HISTORY_BLOCKS, snap.block, SAMPLE_BLOCKS)

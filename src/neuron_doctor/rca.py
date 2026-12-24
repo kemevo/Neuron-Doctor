@@ -96,6 +96,10 @@ class Diagnosis:
     @property
     def headline(self) -> str:
         risk = self.health.eviction_risk["level"]
+        if self.health.uid is None:
+            # Nothing to score once it is gone; say what happened instead.
+            gone = next((f for f in self.health.findings if f.code == "NOT_REGISTERED"), None)
+            return gone.title if gone is not None else "not registered on this subnet"
         parts = [f"operational health {self.health.operational_score}/100",
                  f"eviction risk {risk}"]
         span = f"{self.change_hours:.0f}h" if self.change_hours else "24h"
