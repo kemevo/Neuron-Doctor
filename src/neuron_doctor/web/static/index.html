@@ -27,11 +27,20 @@
     <a class="brand" href="#/"><img src="/static/logo.svg" alt="" width="30" height="30">Neuron Doctor</a>
     <nav aria-label="Main">
       <a href="#/explore" data-nav="explore">Explore</a>
-      <a href="#/replay" data-nav="replay">Real incident</a>
+      <a href="#/replay" data-nav="replay"><span class="long">Real incident</span><span class="short">Replay</span></a>
       <a href="#/accuracy" data-nav="accuracy">Accuracy</a>
-      <a href="#/integrations" data-nav="integrations">Integrations</a>
-      <a href="#/api" data-nav="api">API</a>
-      <a href="https://github.com/kemevo/Neuron-Doctor" rel="noopener">GitHub</a>
+      <a class="wide" href="#/integrations" data-nav="integrations">Integrations</a>
+      <a class="wide" href="#/api" data-nav="api">API</a>
+      <a class="wide" href="https://github.com/kemevo/Neuron-Doctor" rel="noopener">GitHub</a>
+      <div class="more" id="more">
+        <button class="more-btn" id="more-btn" type="button" aria-expanded="false" aria-controls="more-menu">More<span aria-hidden="true"> ▾</span></button>
+        <div class="more-menu" id="more-menu" hidden>
+          <a href="#/tour" data-nav="tour">Guided tour</a>
+          <a href="#/integrations" data-nav="integrations">Integrations</a>
+          <a href="#/api" data-nav="api">API</a>
+          <a href="https://github.com/kemevo/Neuron-Doctor" rel="noopener">GitHub</a>
+        </div>
+      </div>
     </nav>
     <button class="theme" id="theme" type="button" aria-label="Switch colour theme">Theme</button>
   </div>

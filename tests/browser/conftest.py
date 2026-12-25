@@ -205,7 +205,7 @@ def open_page(browsers):
     contexts = []
 
     def make(browser: str, vp: str, theme: str, touch: bool = False):
-        w, h = VIEWPORTS[vp]
+        w, h = VIEWPORTS[vp] if vp in VIEWPORTS else map(int, vp.split("x"))
         ctx = browsers(browser).new_context(
             viewport={"width": w, "height": h}, is_mobile=touch and browser == "chromium",
             has_touch=touch, color_scheme=theme, reduced_motion="reduce")

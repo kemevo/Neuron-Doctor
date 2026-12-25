@@ -105,7 +105,7 @@ every epoch and a place in line is a weak guide.
 `MinNonImmuneUids` read 10 and `ImmuneOwnerUidsLimit` read 1 on all eight
 watched subnets at block 9801902.
 
-Effect of the two corrections on the recording (7,633 full snapshots, eight
+Effect of the two corrections on the recording (6,541 full snapshots, eight
 subnets): the line was identical in every snapshot, because no snapshot had 10
 or fewer non-immune neurons and with a limit of 1 the owner-immune set is the
 owner hotkey either way. So the replay recall above and the frozen prospective

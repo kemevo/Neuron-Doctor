@@ -1728,9 +1728,33 @@ function tourKeys(e) {
   else if (e.key === "Home") { e.preventDefault(); tourGo(0); }
 }
 
+// ---------------------------------------------------------------- phone menu
+const moreMenu = (function () {
+  const btn = document.getElementById("more-btn"), menu = document.getElementById("more-menu");
+  if (!btn || !menu) return { close() {}, mark() {} };
+  const open = () => { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); };
+  const close = (focus) => {
+    if (menu.hidden) return;
+    menu.hidden = true; btn.setAttribute("aria-expanded", "false");
+    if (focus) btn.focus();
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); menu.hidden ? open() : close(); });
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#more")) close(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) { e.stopImmediatePropagation(); close(true); }
+  }, true);
+  window.addEventListener("resize", () => close());
+  return {
+    close,
+    mark(page) { btn.classList.toggle("on", [...menu.querySelectorAll("[data-nav]")].some((a) => a.dataset.nav === page)); },
+  };
+})();
+
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === parts[0]);
+  moreMenu.close(); moreMenu.mark(parts[0]);
   window.scrollTo(0, 0);
   if (parts[0] === "check" && parts[1]) return check(parts[1], parts[2], parts[3], parts[4]);
   if (parts[0] === "subnet" && parts[1]) return subnetPage(parts[1]);
