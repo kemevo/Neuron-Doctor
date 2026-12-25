@@ -1,12 +1,14 @@
 """Deregistration (eviction) risk, from the chain's own rule.
 
-On a full subnet a new registration evicts the non-immune neuron with the
-lowest emission; ties go to the older registration block, then the lower uid.
-A neuron is immune for ``immunity_period`` blocks after it registers, and the
-subnet owner may designate up to ``owner_immune_limit`` of its own neurons as
-immune. Validators get no special treatment from this rule. Immunity is a
-preference, not a guarantee: when every neuron is immune, the lowest-emission
-immune neuron is evicted anyway (owner-immune neurons excepted).
+This follows subtensor's ``get_neuron_to_prune`` (pallets/subtensor/src/subnets/
+registration.rs). On a full subnet a new registration evicts the non-immune
+neuron with the lowest emission; ties go to the older registration block, then
+the lower uid. A neuron is immune while ``block - registered_at <
+immunity_period``. The subnet owner's hotkey and, up to ``owner_immune_limit``
+in all, the owner coldkey's oldest registrations are never evicted. Validators
+get no special treatment. Immunity is a preference, not a guarantee: when
+pruning would leave ``MinNonImmuneUids`` (10 on every subnet we read) or fewer
+non-immune neurons, the chain evicts the lowest-emission immune neuron instead.
 """
 
 from __future__ import annotations
@@ -24,38 +26,61 @@ def immunity_left(n: NeuronRecord, snap: SubnetSnapshot) -> int:
     return max(0, snap.immunity_period - (snap.block - n.block_at_registration))
 
 
-def owner_immune_uids(snap: SubnetSnapshot) -> set[int]:
-    """UIDs protected as owner-immune.
+DEFAULT_MIN_NON_IMMUNE = 10  # MinNonImmuneUids; read 10 on all eight watched subnets
 
-    Approximation: the chain keeps a per-subnet list; we treat the owner's
-    hotkey and, up to the limit, the owner's coldkey's other neurons (highest
-    emission first) as protected. Reported as an assumption in diagnoses.
-    """
-    protected: set[int] = set()
-    owner = snap.by_hotkey(snap.owner_hotkey) if snap.owner_hotkey else None
-    if owner is not None:
-        protected.add(owner.uid)
-    limit = max(snap.owner_immune_limit, 0)
-    if limit and snap.owner_coldkey:
-        mine = sorted(
-            (n for n in snap.neurons if n.coldkey == snap.owner_coldkey and n.uid not in protected),
-            key=lambda n: -n.emission_rao,
-        )
-        for n in mine[: max(0, limit - len(protected))]:
-            protected.add(n.uid)
-    return protected
+
+def min_non_immune(snap: SubnetSnapshot) -> int:
+    v = (snap.hyperparams or {}).get("min_non_immune_uids")
+    return int(v) if isinstance(v, int | float) and v >= 0 else DEFAULT_MIN_NON_IMMUNE
+
+
+# The rule works on plain rows, so the store's fast paths use the same code:
+# (uid, hotkey, coldkey, block_at_registration, emission)
+Row = tuple[int, str, str, int, int]
+
+
+def line_rows(snap: SubnetSnapshot, rows: Iterable[Row]) -> list[Row]:
+    """The chain's prune order over ``rows``, next-to-be-evicted first."""
+    rows = list(rows)
+    protected = _owner_immune(snap, rows)
+    pool = [r for r in rows if r[0] not in protected]
+    free = [r for r in pool if snap.block - r[3] >= snap.immunity_period]
+    immune = [r for r in pool if snap.block - r[3] < snap.immunity_period]
+    candidates = free if (len(free) > min_non_immune(snap) or not immune) else immune
+    return sorted(candidates, key=lambda r: (r[4], r[3], r[0]))
+
+
+def _owner_immune(snap: SubnetSnapshot, rows: list[Row]) -> set[int]:
+    limit = max(snap.owner_immune_limit, 1)  # the chain's minimum limit is 1
+    mine = sorted((r for r in rows if snap.owner_coldkey and r[2] == snap.owner_coldkey),
+                  key=lambda r: (r[3], r[0]))[:limit]
+    uids = [r[0] for r in mine]
+    owner = next((r for r in rows if snap.owner_hotkey and r[1] == snap.owner_hotkey), None)
+    if owner is not None and owner[0] not in uids:
+        uids = ([owner[0]] + uids)[:limit]
+    return set(uids)
+
+
+def _rows(snap: SubnetSnapshot) -> list[Row]:
+    return [(n.uid, n.hotkey, n.coldkey, n.block_at_registration, n.emission_rao)
+            for n in snap.neurons]
+
+
+def owner_immune_uids(snap: SubnetSnapshot) -> set[int]:
+    """UIDs the chain never evicts: the owner's hotkey first, then the owner
+    coldkey's oldest registrations, ``owner_immune_limit`` in all."""
+    return _owner_immune(snap, _rows(snap))
 
 
 def eviction_order(snap: SubnetSnapshot) -> list[NeuronRecord]:
     """Neurons that the next registrations would evict, next-to-be-evicted first.
 
-    Normally the non-immune neurons; if every neuron is immune, the immune ones,
-    since the chain then evicts the lowest-emission immune neuron.
+    Normally the non-immune neurons; when 10 or fewer of them are left
+    (``MinNonImmuneUids``), the immune ones, since the chain then evicts the
+    lowest-emission immune neuron.
     """
-    protected = owner_immune_uids(snap)
-    pool = [n for n in snap.neurons if n.uid not in protected]
-    candidates = [n for n in pool if immunity_left(n, snap) == 0] or pool
-    return sorted(candidates, key=lambda n: (n.emission_rao, n.block_at_registration, n.uid))
+    by_uid = {n.uid: n for n in snap.neurons}
+    return [by_uid[r[0]] for r in line_rows(snap, _rows(snap))]
 
 
 def rank_when_immunity_ends(snap: SubnetSnapshot, uid: int) -> tuple[int | None, int]:

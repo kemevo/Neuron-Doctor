@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .models import SubnetSnapshot
-from .risk import eviction_order, immunity_left, owner_immune_uids
+from .risk import eviction_order, immunity_left, min_non_immune, owner_immune_uids
 
 
 @dataclass
@@ -59,8 +59,8 @@ CATEGORIES = {
     "not_immune": "past immunity when last seen (the normal case)",
     "immunity_ended_between_snapshots": "immune when last seen, but immunity ran out "
     "before the next snapshot",
-    "all_immune": "every eligible neuron was immune, so the lowest-emission immune one "
-    "goes",
+    "all_immune": "10 or fewer neurons were past immunity (MinNonImmuneUids), so the "
+    "lowest-emission immune one goes",
     "owner_immune": "the owner-immune approximation protected it",
     "immune_evicted": "still immune for longer than the gap to the next snapshot",
     "seen_once": "seen in one snapshot only",
@@ -100,7 +100,7 @@ def audit(snapshots: Iterable[SubnetSnapshot]) -> AuditResult:
                     cat = "owner_immune"
                 elif left == 0:
                     cat = "not_immune"
-                elif not non_immune:
+                elif len(non_immune) <= min_non_immune(prev):
                     cat = "all_immune"
                 elif left <= snap.block - prev.block:
                     cat = "immunity_ended_between_snapshots"

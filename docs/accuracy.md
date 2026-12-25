@@ -88,6 +88,41 @@ key. On subnet 13, 127 of 752 evictions came from beyond tenth place: emissions
 there are within a fraction of a percent of each other, so the order shuffles
 every epoch and a place in line is a weak guide.
 
+## The eviction rule, checked against the chain (25 Dec 2026)
+
+`risk.py` follows subtensor's `get_neuron_to_prune`
+(`pallets/subtensor/src/subnets/registration.rs`). Point by point:
+
+| Chain | Neuron Doctor |
+|---|---|
+| Key: the `Emission` value of each UID | `emission_rao` from the metagraph |
+| Ties: older registration block, then lower UID | same |
+| Immune while `block - registered_at < immunity_period` | same |
+| Validators: no special treatment | in the line like any neuron |
+| Owner-immune: owner hotkey first, then the owner coldkey's oldest registrations, `ImmuneOwnerUidsLimit` in all | same since 25 Dec (before: highest emission, not oldest) |
+| Prunes an immune neuron when 10 or fewer non-immune remain (`MinNonImmuneUids`) | same since 25 Dec (before: only when none remained) |
+
+`MinNonImmuneUids` read 10 and `ImmuneOwnerUidsLimit` read 1 on all eight
+watched subnets at block 9801902.
+
+Effect of the two corrections on the recording (7,633 full snapshots, eight
+subnets): the line was identical in every snapshot, because no snapshot had 10
+or fewer non-immune neurons and with a limit of 1 the owner-immune set is the
+owner hotkey either way. So the replay recall above and the frozen prospective
+test are unchanged by them.
+
+Validators belong in the line: 88 of the 5,033 evictions in the recording were
+validators (73 on subnet 101). A miner-only line would not have ranked any of
+them. Replay, alerts and the prospective test always used the full line; only
+the home page's examples used a miner-only line until 25 Dec, which made their
+places differ from the diagnosis. Nothing measured was affected.
+
+Every surface now computes the place with the same function, `risk.line_rows`
+(the store's fast Timeline path included), and `tests/test_rank_consistency.py`
+checks that the home page, diagnosis, line, simulator, Timeline, Telegram's
+daily report, CLI, MCP, Prometheus and the API agree on one snapshot that has
+validators inside the line.
+
 ## Prospective test
 
 The replay above uses rules that were tuned on the same recorded data. The

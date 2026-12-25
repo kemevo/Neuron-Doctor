@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .models import NeuronRecord, SubnetSnapshot
+from .risk import line_rows
 
 SCHEMA_VERSION = 1
 
@@ -565,48 +566,26 @@ class LineCache:
         return len(added)
 
 
+def _line_rows(snap: SubnetSnapshot, group: list) -> list:
+    # group tuples: (snapshot_id, ..., uid, hotkey, coldkey, ..., reg_block, ..., emission)
+    return line_rows(snap, ((r[2], r[3], r[4], r[6], r[8]) for r in group))
+
+
 def _line_of(snap: SubnetSnapshot, group: list) -> tuple[array, int]:
-    """Every UID's place from ``_place_in_line``, computed in one pass:
+    """Every UID's place from ``risk.line_rows``, computed in one pass:
     (place by UID with 0 for UIDs outside the line, size of the line)."""
-    protected: set[int] = set()
-    owner = next((r for r in group if snap.owner_hotkey and r[3] == snap.owner_hotkey), None)
-    if owner is not None:
-        protected.add(owner[2])
-    limit = max(snap.owner_immune_limit, 0)
-    if limit and snap.owner_coldkey:
-        mine = sorted((r for r in group if r[4] == snap.owner_coldkey and r[2] not in protected),
-                      key=lambda r: -r[8])
-        for r in mine[: max(0, limit - len(protected))]:
-            protected.add(r[2])
-    pool = [r for r in group if r[2] not in protected]
-    free = [r for r in pool
-            if max(0, snap.immunity_period - (snap.block - r[6])) == 0] or pool
+    line = _line_rows(snap, group)
     by_uid = array("H", [0]) * (max((r[2] for r in group), default=0) + 1)
-    for place, r in enumerate(sorted(free, key=lambda r: (r[8], r[6], r[2])), start=1):
-        by_uid[r[2]] = min(place, 65535)
-    return by_uid, len(free)
+    for place, r in enumerate(line, start=1):
+        by_uid[r[0]] = min(place, 65535)
+    return by_uid, len(line)
 
 
 def _place_in_line(snap: SubnetSnapshot, group: list, uid: int) -> tuple[int | None, int]:
-    """``risk.eviction_order`` on tuples (uid, hotkey, coldkey, permit, reg, inc, emission...)."""
-    protected: set[int] = set()
-    owner = next((r for r in group if snap.owner_hotkey and r[3] == snap.owner_hotkey), None)
-    if owner is not None:
-        protected.add(owner[2])
-    limit = max(snap.owner_immune_limit, 0)
-    if limit and snap.owner_coldkey:
-        mine = sorted((r for r in group if r[4] == snap.owner_coldkey and r[2] not in protected),
-                      key=lambda r: -r[8])
-        for r in mine[: max(0, limit - len(protected))]:
-            protected.add(r[2])
-    pool = [r for r in group if r[2] not in protected]
-    free = [r for r in pool
-            if max(0, snap.immunity_period - (snap.block - r[6])) == 0] or pool
-    key_of = {r[2]: (r[8], r[6], r[2]) for r in free}
-    if uid not in key_of:
-        return None, len(free)
-    mine_key = key_of[uid]
-    return 1 + sum(1 for k in key_of.values() if k < mine_key), len(free)
+    """``risk.eviction_order`` place of ``uid`` on the store's raw rows."""
+    line = _line_rows(snap, group)
+    place = next((i + 1 for i, r in enumerate(line) if r[0] == uid), None)
+    return place, len(line)
 
 
 def pack_weights(row: dict[int, float]) -> bytes:

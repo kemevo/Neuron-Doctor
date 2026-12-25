@@ -95,3 +95,54 @@ def test_audit_finds_the_simulated_evictions_at_the_front_of_the_line(tmp_path):
     s = res.summary()
     assert s["deregistrations"] > 0
     assert s["rank_when_last_seen_not_immune"].get("1", 0) >= s["by_category"]["not_immune"] - 1
+
+
+def _snap_with(n_free: int, n_immune: int, **kw):
+    import copy
+
+    snap = SimulatedSubnet(max_uids=n_free + n_immune, n_validators=0).snapshot()
+    snap = copy.copy(snap)
+    snap.neurons = [copy.copy(n) for n in snap.neurons]
+    for i, n in enumerate(snap.neurons):
+        n.block_at_registration = (snap.block - snap.immunity_period - 10 if i < n_free
+                                   else snap.block - 5)
+        n.emission_rao = 1000 + i
+    snap.owner_hotkey = snap.owner_coldkey = ""
+    for k, v in kw.items():
+        setattr(snap, k, v)
+    return snap
+
+
+def test_ten_or_fewer_non_immune_left_means_an_immune_one_goes():
+    # subtensor prunes a non-immune neuron only while more than MinNonImmuneUids
+    # (10) of them remain; otherwise the lowest-emission immune neuron goes.
+    many = _snap_with(11, 5)
+    assert all(immunity_left(n, many) == 0 for n in eviction_order(many))
+    few = _snap_with(10, 5)
+    line = eviction_order(few)
+    assert len(line) == 5 and all(immunity_left(n, few) > 0 for n in line)
+    custom = _snap_with(10, 5, hyperparams={"min_non_immune_uids": 3})
+    assert all(immunity_left(n, custom) == 0 for n in eviction_order(custom))
+
+
+def test_owner_immunity_goes_to_the_owner_coldkeys_oldest_registrations():
+    snap = _snap_with(20, 0)
+    cold = snap.neurons[5].coldkey
+    for uid, reg in ((5, 100), (6, 50), (7, 70)):
+        snap.neurons[uid].coldkey = cold
+        snap.neurons[uid].block_at_registration = reg
+        snap.neurons[uid].emission_rao = 10**9 * uid  # emission does not matter
+    snap.owner_coldkey = cold
+    snap.owner_immune_limit = 2
+    assert owner_immune_uids(snap) == {6, 7}
+    snap.owner_hotkey = snap.neurons[5].hotkey  # the owner hotkey takes the first slot
+    assert owner_immune_uids(snap) == {5, 6}
+
+
+def test_validators_stay_in_the_line():
+    snap = SimulatedSubnet().snapshot()
+    low = min(n.emission_rao for n in snap.neurons) - 1
+    v = next(n for n in snap.neurons if n.validator_permit and n.hotkey != snap.owner_hotkey)
+    v.emission_rao = max(low, 0)
+    v.block_at_registration = snap.block - snap.immunity_period - 1
+    assert eviction_order(snap)[0].uid == v.uid
