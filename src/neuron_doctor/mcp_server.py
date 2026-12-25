@@ -132,7 +132,8 @@ def build_server(db_path: str | None = None, api: str | None = None):
 
     @server.tool(annotations=read_only)
     def validator_xray(netuid: int, hotkey: str, window_hours: float = 24.0) -> dict:
-        """Which validators weight this miner now versus earlier, and which stopped and why."""
+        """Which validators weight this miner now versus earlier, which stopped or
+        reduced, and the support it lost (weights show what changed, not why)."""
         return backend.validator_xray(netuid, hotkey, window_hours)
 
     @server.tool(annotations=read_only)

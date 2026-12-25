@@ -136,3 +136,27 @@ start and 131 MiB after the measurement run (limit 256 MiB; it used 110 MiB
 earlier in the day with an older uptime), so the cache and the answers kept in
 memory add tens of megabytes at most. The collector, forward test and frequent
 measurement experiment are untouched.
+
+### What the equality check covered
+
+The cached Timeline was compared with the old computation on real data twice.
+
+1. **First run** (24 Dec, ~17:50 UTC): 234 hotkeys on SN13, SN32 and SN102; 232
+   identical, one different on SN13 and one on SN32. Both were identical when
+   re-run alone, twice.
+2. **Fixed read** (24 Dec, 18:59-19:01 UTC): both computations inside one SQLite
+   read transaction, so no new snapshot could appear between them. 235
+   (subnet, hotkey) pairs, all identical:
+
+| Subnet | Pairs | Taken from |
+|---|---:|---|
+| SN13 | 81 | every 6th current neuron, 25 that left in the window, 15 registered more than once, 15 whose UID changed, the 1 that differed in run 1 |
+| SN32 | 75 | the same groups, and its 1 that differed in run 1 |
+| SN102 | 79 | the same groups |
+
+The groups overlap (a hotkey that registered again usually also changed UID), so
+they add up to more than the pair counts; each pair was compared once. A hotkey
+on two subnets counts once per subnet. The first run's two differences are most
+likely a snapshot written between the two computations; no snapshot was written
+during the fixed-read run, which rules that out there but does not prove it for
+run 1.

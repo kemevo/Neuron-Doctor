@@ -584,13 +584,17 @@ def examples(store: Store) -> dict[str, Any]:
         if _freshness(snap, store)["stale"]:
             continue  # old data is not shown as a live example
         rate = store.registrations_per_day(netuid, snap.block)
-        order = [n for n in eviction_order(snap) if not n.validator_permit]
+        # Rank against the whole eviction line, as the diagnosis does; only the picks
+        # are limited to miners. Ranking against miners only made the home page say
+        # "1 of 151" where the diagnosis of the same block said "1 of 158".
+        line = eviction_order(snap)
+        order = [n for n in line if not n.validator_permit]
 
         history = _history(store, snap)
 
-        def first(cands, test, snap=snap, order=order, rate=rate, history=history):
+        def first(cands, test, snap=snap, line=line, rate=rate, history=history):
             for n in cands:
-                r = check(snap, n.hotkey, order=order, rate=rate, history=history)
+                r = check(snap, n.hotkey, order=line, rate=rate, history=history)
                 if test(r):
                     return entry(snap, n, r)
             return None
@@ -680,10 +684,11 @@ def explore(store: Store, measured: set[int] | None = None) -> dict[str, Any]:
         if out["early_warning"] is None and snap.is_full:
             from .health import check
 
-            order = [n for n in eviction_order(snap) if not n.validator_permit]
+            line = eviction_order(snap)
+            order = [n for n in line if not n.validator_permit]
             rate = store.registrations_per_day(netuid, snap.block)
             warned = [n.hotkey for n in order[:25]
-                      if check(snap, n.hotkey, order=order, rate=rate).eviction_risk["level"]
+                      if check(snap, n.hotkey, order=line, rate=rate).eviction_risk["level"]
                       == "warn"]
             stages = warning_stages(store, snap, warned)
             hk = next((h for h in warned if stages.get(h) == "preliminary"), None)

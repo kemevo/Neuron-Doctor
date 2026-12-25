@@ -371,3 +371,25 @@ def test_pinned_views_cache_briefly():
     assert cache_policy("/api/xray/102/HK", "block=1") == "public, max-age=300"
     assert cache_policy("/api/diagnosis/102/HK", "") == "no-store"
     assert cache_policy("/api/health", "block=1") == "no-store"
+
+
+def test_home_examples_rank_like_the_diagnosis(tmp_path):
+    """The home page's examples and the diagnosis of the same block give the same
+    place in line out of the same number of candidates (validators included)."""
+    from neuron_doctor import service
+
+    sim = SimulatedSubnet(seed=9, registrations_every=300)
+    sim.start_time = time.time() - 39 * 100 * 12
+    with Store(tmp_path / "db.sqlite") as store:
+        for _ in range(40):
+            store.save(sim.snapshot())
+            sim.advance(100)
+        snap = store.latest(sim.netuid)
+        assert any(n.validator_permit for n in eviction_order(snap))  # the case that differed
+        picks = [p for p in service.examples(store).values() if p]
+        assert picks
+        for p in picks:
+            d = service.diagnosis(store, p["netuid"], p["hotkey"])
+            assert (p["rank"], p["candidates"]) == (
+                d["eviction_risk"]["rank"], d["eviction_risk"]["candidates"]), p
+            assert p["candidates"] == len(eviction_order(snap))

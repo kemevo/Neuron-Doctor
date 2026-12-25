@@ -20,7 +20,7 @@ from the public site, https://neurondoctor.mmcpro22.xyz):
 | `check_neuron(netuid, hotkey)` | health score, findings with evidence, likely causes |
 | `get_eviction_line(netuid)` | who is next to be evicted, whose immunity ends soon |
 | `simulate_survival(netuid, hotkey, emission_change_pct)` | place in line and time left under other emissions or registration rates |
-| `validator_xray(netuid, hotkey)` | which validators stopped or reduced weight on a miner, and why |
+| `validator_xray(netuid, hotkey)` | which validators stopped or reduced weight on a miner, and how much support it lost (what changed, not why) |
 | `get_incident_timeline(netuid, hotkey)` | what changed, in order |
 | `list_subnets()` | what is recorded and how fresh it is |
 

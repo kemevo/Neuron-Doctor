@@ -176,9 +176,9 @@ async function home() {
       feature("rca", "Root cause analysis", "Why did my earnings drop?",
         "Ranked causes with confidence and the block-level evidence for each, plus the next step to take."),
       feature("xray", "Validator X-Ray", "Who stopped scoring me?",
-        "Every validator's weight on the miner now and up to a day earlier: who stopped, who reduced, and why."),
+        "See which validators stopped scoring your miner, how their weights changed, and how much support you lost."),
       feature("sim", "Survival simulator", "How much do I need to improve?",
-        "Place in line and time left if emission or the registration rate changed, and the emission needed to be safe."),
+        "Place in line and time left if emission or the registration rate changed, and the emission needed to move outside the current warning zone."),
       feature("replay", "Incident replay", "Could I have seen it coming?",
         "A real eviction from mainnet, snapshot by snapshot, with the alerts the engine sent along the way.")));
 
@@ -219,7 +219,8 @@ async function home() {
       kpi(fmt.int(acc.totals.observed), "real deregistrations replayed"));
   }
   if (subs.length) {
-    append(kpis, kpi(subs.length, "subnets monitored"),
+    const measured = acc && acc.subnets ? acc.subnets.map((s) => "SN" + s.netuid) : [];
+    append(kpis, kpi(subs.length, "subnets monitored" + (measured.length ? "; accuracy is measured on " + measured.length + " of them (" + measured.join(", ") + ")" : "")),
       kpi(fmt.ago(Math.max(...subs.map((s) => s.age_minutes))).replace(" ago", ""), "since the latest snapshot on the slowest subnet"));
     put(subnets, subs.map((s) => el("a", { class: "chip", href: "#/subnet/" + s.netuid },
       el("span", { class: "num" }, "SN" + s.netuid), s.name || "subnet " + s.netuid)));
@@ -609,7 +610,7 @@ async function xrayView(netuid, hotkey, block) {
     const sevs = { stopped: "critical", reduced: "warn", new: "info", improved: "ok", normal: "" };
     append(wrap, el("div", { class: "scroll", "data-tour": "xray" }, el("table", { class: "xray-table" },
       el("thead", {}, el("tr", {}, el("th", {}, "Validator"), el("th", {}, "Weight earlier → now"), el("th", { class: "num" }, "Earlier"),
-        el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "Why"))),
+        el("th", { class: "num" }, "Now"), el("th", {}, "Status"), el("th", { class: "num" }, "Support earlier"), el("th", { class: "num" }, "Support now"), el("th", {}, "What the weights show"))),
       el("tbody", {}, x.validators.map((v) => el("tr", {},
         // On a phone each row becomes a small card; data-label names the figure there.
         el("td", { class: "x-who" }, "UID " + v.uid, el("div", { class: "mono faint small" }, fmt.short(v.hotkey))),
@@ -799,7 +800,8 @@ function simTable(s) {
   const label = (x) => x.rate_change_pct ? "Registrations +" + x.rate_change_pct + "%" :
     x.emission_change_pct ? "Emission " + (x.emission_change_pct > 0 ? "+" : "") + x.emission_change_pct + "%" : "As it is now";
   const risk = (x) => !x.rank ? "" : has(x.eta_hours) && x.eta_hours <= 1 ? "critical" : x.rank <= 3 || (has(x.eta_hours) && x.eta_hours <= 2) ? "warn" : "ok";
-  const riskText = { critical: "evicted within the hour", warn: "inside the warning zone", ok: "outside the warning zone", "": "" };
+  // Labels for estimates: the time left is an estimate at the current registration rate, not a certainty.
+  const riskText = { critical: "high risk · est. < 1 h", warn: "inside the warning zone", ok: "outside the warning zone", "": "" };
   const target = (t) => t.emission_rao === null ? ["not possible", "fewer candidates than that"] :
     t.already ? ["already there", ""] :
     t.change_pct === null ? ["needs " + (t.emission_rao <= 1 ? "any emission above zero" : (t.emission_rao / 1e9).toFixed(4) + " α per epoch"), "it earns nothing now"] :
@@ -836,7 +838,7 @@ function rankLines(s) {
     "aria-label": "Place in the eviction line for each emission scenario" });
   append(g, svg("rect", { x: L, y: T - 6, width: x(3.5) - L, height: rows.length * rowH + 4, fill: "var(--warn)", "fill-opacity": 0.12 }));
   append(g, svg("text", { x: L + 4, y: T - 10, class: "tick" }, "warning zone"),
-    svg("text", { x: W - R, y: T - 10, "text-anchor": "end", class: "tick" }, "place " + n + (narrow ? "" : " (safest)")));
+    svg("text", { x: W - R, y: T - 10, "text-anchor": "end", class: "tick" }, "place " + n + (narrow ? "" : " (back of the line)")));
   rows.forEach((r, k) => {
     const y = T + k * rowH + rowH / 2;
     const name = r.emission_change_pct ? "emission " + (r.emission_change_pct > 0 ? "+" : "") + r.emission_change_pct + "%" : "as recorded";
@@ -1279,7 +1281,8 @@ function prospectiveBlock(p) {
     el("div", { class: "grid g4", "data-tour": "acc-prospective" },
       kpi(t.evaluated ? fmt.pct(t.recall) : "-", "recall: " + fmt.int(t.warned) + " of " + fmt.int(t.evaluated) + " eligible evictions warned so far" +
         (t.evaluated < 30 ? " (too few to judge yet)" : ""), t.evaluated >= 30 ? "ok" : ""),
-      kpi(t.judged ? fmt.pct(t.incident_precision) : "-", "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings"),
+      t.judged ? kpi(fmt.pct(t.incident_precision), "precision per incident: " + fmt.int(t.right) + " of " + fmt.int(t.judged) + " judged warnings")
+        : kpi("pending", "precision: no warning's 48-hour window is over yet, so none is judged; " + fmt.int(t.pending) + " are waiting"),
       kpi(fmt.int(t.pending), "warnings whose 48 hours are not over yet"),
       kpi(t.median_lead_hours_from_written == null ? "-" : fmt.int(Math.round(t.median_lead_hours_from_written * 60)) + " min",
         "median warning lead, counted from when each warning was written" +
@@ -1504,7 +1507,7 @@ function tourSteps(c) {
       text: "The card gives the time from the first critical warning to the deregistration, and separately what the estimate said at that moment. " +
         "The estimate and the outcome are not the same number.",
       who: "SN102 · UID " + (ev.uid ?? "") + " · snapshots from block 9,770,026 to its deregistration · recorded mainnet data",
-      same: "Same miner as steps 1 and 2.", sel: '[data-tour="replay"]', go: () => replay({ at: "end" }), fetch: ["replay"], href: "replay" },
+      same: "Same miner as steps 1 and 2. The replay's frames were read from an archive node 8 blocks (about 2 minutes) after step 1's snapshot, so its estimate there reads 42 min, not 44.", sel: '[data-tour="replay"]', go: () => replay({ at: "end" }), fetch: ["replay"], href: "replay" },
     { title: "How far can you trust it?",
       text: "Two separate measurements: a replay of recorded history, and a forward test with frozen rules on new blocks only. " +
         "The forward test is still running and says when its sample is small.",
