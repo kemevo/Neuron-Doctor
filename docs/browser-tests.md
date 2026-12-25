@@ -48,3 +48,14 @@ bot-detection script; the site's CSP blocks both. Test harness notes: Playwright
 `wait_for_function` uses `eval`, which the CSP refuses, so the tests poll from
 Python; WebKit reports the stylesheet Playwright injects while taking a screenshot,
 which the tests drop.
+
+## Phone menu, 25 December 2026
+
+`test_menu.py` (Chromium, touch): at 320, 360, 390 and 412 px wide in both
+themes the bar shows Explore, Replay, Accuracy and More, nothing is cut off and
+the page does not scroll sideways; More holds Guided tour, Integrations, API and
+GitHub, closes on Escape (focus back on More), on a tap outside and on a pick,
+and looks active when the open page is one of its links. The home page's tour
+button is above the fold at 360×800, and 768 and 1366 px keep every link in the
+bar. All 11 passed; the tour and page tests also passed again with the new menu
+at 360 light, 390 dark and 1366 light.
