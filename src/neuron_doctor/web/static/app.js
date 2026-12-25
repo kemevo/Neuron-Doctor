@@ -1294,6 +1294,43 @@ function prospectiveBlock(p) {
       commit ? el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/tree/" + p.engine_commit, rel: "noopener" }, "Frozen rules on GitHub") : null)];
 }
 
+// The eviction model against the chain: three checks with their own periods, never added up.
+function chainBlock(c) {
+  if (!c || c.available === false) return null;
+  const o = c.observed.totals, ref = c.rule.reference, p = c.rule.parameters, code = c.code.totals;
+  const subs = c.observed.subnets || [];
+  const first = Math.min(...subs.map((s) => s.first_block)), last = Math.max(...subs.map((s) => s.last_block));
+  const r = o.rank_when_last_seen_not_immune || {};
+  const pastImmunity = Object.values(r).reduce((a, b) => a + b, 0);
+  return [el("h2", { id: "chain" }, "Chain verification: is the eviction line the chain's?"),
+    el("p", { class: "muted" }, "Three separate checks. Each says what it covers; their numbers come from different periods and are not added up."),
+    el("div", { class: "grid g3 chain-checks" },
+      el("div", { class: "card" }, el("h3", {}, "1. The rule beside the chain's code"),
+        el("p", { class: "small muted" }, "subtensor " + ref.function + " at commit " + ref.commit.slice(0, 10) + " (" + ref.repository + "). " +
+          "Parameters read from the chain at block " + fmt.int(p.block) + " on all " + p.subnets.length + " subnets: MinNonImmuneUids " + p.MinNonImmuneUids +
+          ", ImmuneOwnerUidsLimit " + p.ImmuneOwnerUidsLimit + "."),
+        el("ul", { class: "small" }, c.rule.rules.map((x) => el("li", {}, el("b", {}, x.aspect + ": "), x.chain + ". ", el("span", { class: "muted" }, x.status))))),
+      el("div", { class: "card" }, el("h3", {}, "2. Every eviction recorded"),
+        el("p", { class: "small muted" }, subs.length + " subnets, blocks " + fmt.int(first) + " to " + fmt.int(last) + ", " + fmt.int(o.snapshots) + " snapshots."),
+        el("ul", { class: "small" },
+          el("li", {}, el("b", { class: "num" }, fmt.int(o.evictions)), " evictions; ", el("b", { class: "num" }, fmt.int(o.validators_evicted)),
+            " of them validators, which a miners-only line would never have shown"),
+          el("li", {}, el("b", { class: "num" }, fmt.int(r["1"] || 0)), " of " + fmt.int(pastImmunity) + " evicted past immunity were first in the computed line, " +
+            fmt.int((r["1"] || 0) + (r["2-3"] || 0)) + " in the first three"),
+          el("li", {}, el("b", { class: "num" }, fmt.int(o.hotkey_swaps)), " UID changes were hotkey swaps, not evictions (" +
+            c.observed.hotkey_swaps_confirmed_on_chain.length + " confirmed as HotkeySwappedOnSubnet events on an archive node)"),
+          el("li", {}, el("b", { class: "num" }, fmt.int(o.unexplained)), " left unexplained"))),
+      el("div", { class: "card" }, el("h3", {}, "3. Code checks (not a chain check)"),
+        el("ul", { class: "small" },
+          el("li", {}, "The rule before and after the 25 Dec corrections gives a different line in ", el("b", { class: "num" }, fmt.int(code.line_differs)),
+            " of " + fmt.int(code.full_snapshots) + " full snapshots of the same recording."),
+          el("li", {}, "One function computes the place everywhere; a test checks that " + c.code.consistency.surfaces.length +
+            " surfaces agree on one snapshot: " + c.code.consistency.surfaces.join(", ") + ".")))),
+    el("p", { class: "small muted" }, "Generated " + (c.generated_at || "") + "."),
+    el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/chain-verification", download: "neuron-doctor-chain-verification.json" }, "Download JSON"),
+      el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/accuracy.md#the-eviction-rule-checked-against-the-chain-25-dec-2026", rel: "noopener" }, "Method on GitHub"))];
+}
+
 // Root cause analysis checked against what happened after each diagnosis.
 function rcaBlock(r) {
   if (r && r.available === false) return [el("h2", {}, "Why earnings dropped: does the named cause hold up?"),
@@ -1326,7 +1363,9 @@ async function accuracy() {
   let a;
   let pro = null;
   let rca = null;
-  try { [a, pro, rca] = await Promise.all([api("accuracy"), api("prospective").catch(() => null), api("rca-accuracy").catch(() => null)]); } catch (e) { fail(e); return; }
+  let chain = null;
+  try { [a, pro, rca, chain] = await Promise.all([api("accuracy"), api("prospective").catch(() => null), api("rca-accuracy").catch(() => null),
+    api("chain-verification").catch(() => null)]); } catch (e) { fail(e); return; }
   const subs = a.subnets || [];
   const judged = subs.reduce((t, s) => t + (s.eviction_warnings_judged || 0), 0);
   const unneeded = subs.reduce((t, s) => t + (s.unnecessary_warnings || 0), 0);
@@ -1374,6 +1413,7 @@ async function accuracy() {
       fmt.pct(a.matched_by_hotkey.recall, 1) + " (" + fmt.int(a.matched_by_hotkey.warned) + " of " + fmt.int(a.matched_by_hotkey.scored) +
       ") and precision " + fmt.pct(a.matched_by_hotkey.precision_alerts, 1) + " per alert / " + fmt.pct(a.matched_by_hotkey.precision_incidents, 1) +
       " per incident.") : null,
+    chainBlock(chain),
     prospectiveBlock(pro),
     rcaBlock(rca),
     Object.keys(excluded).length ? [el("h2", {}, "Left out of the score"),

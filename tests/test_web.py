@@ -420,3 +420,10 @@ def test_examples_are_picked_again_when_a_new_snapshot_arrives(client, tmp_path,
             break
         time.sleep(0.01)
     assert calls  # a new snapshot starts a fresh pick, without waiting 10 minutes
+
+
+def test_chain_verification_endpoint(client, tmp_path):
+    c, _, _ = client
+    assert c.get("/api/chain-verification").json()["available"] is False
+    (tmp_path / "chain-verification.json").write_text(json.dumps({"observed": {"totals": {}}}))
+    assert c.get("/api/chain-verification").json()["available"] is True

@@ -462,6 +462,18 @@ def create_app(
             s.pop("events_list", None)
         return data
 
+    @app.get("/api/chain-verification")
+    def chain_verification() -> Any:
+        """The eviction model checked against the chain: the rule beside subtensor's,
+        every recorded eviction, and the effect of the 25 Dec code change, kept apart."""
+        path = (str(Path(accuracy_path).parent / "chain-verification.json")
+                if accuracy_path else None)
+        if not path or not Path(path).exists():
+            return {"available": False, "message": "No chain verification result yet."}
+        data = static_json(path, "chain verification")
+        data["available"] = True
+        return data
+
     @app.get("/api/prospective")
     def prospective() -> Any:
         """The prospective test: warnings logged when made by frozen rules, scored later."""

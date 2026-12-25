@@ -91,7 +91,8 @@ every epoch and a place in line is a weak guide.
 ## The eviction rule, checked against the chain (25 Dec 2026)
 
 `risk.py` follows subtensor's `get_neuron_to_prune`
-(`pallets/subtensor/src/subnets/registration.rs`). Point by point:
+(`pallets/subtensor/src/subnets/registration.rs`, read at RaoFoundation/subtensor
+commit 2e576278b0 through bittensor.com's code view). Point by point:
 
 | Chain | Neuron Doctor |
 |---|---|
@@ -101,6 +102,7 @@ every epoch and a place in line is a weak guide.
 | Validators: no special treatment | in the line like any neuron |
 | Owner-immune: owner hotkey first, then the owner coldkey's oldest registrations, `ImmuneOwnerUidsLimit` in all | same since 25 Dec (before: highest emission, not oldest) |
 | Prunes an immune neuron when 10 or fewer non-immune remain (`MinNonImmuneUids`) | same since 25 Dec (before: only when none remained) |
+| No candidate at all: nobody is pruned and the registration fails (`NoNeuronIdAvailable`) | same since 26 Dec (before: the non-immune ones) |
 
 `MinNonImmuneUids` read 10 and `ImmuneOwnerUidsLimit` read 1 on all eight
 watched subnets at block 9801902.
@@ -111,8 +113,13 @@ or fewer non-immune neurons and with a limit of 1 the owner-immune set is the
 owner hotkey either way. So the replay recall above and the frozen prospective
 test are unchanged by them.
 
-Validators belong in the line: 88 of the 5,033 evictions in the recording were
-validators (73 on subnet 101). A miner-only line would not have ranked any of
+Validators belong in the line: 88 of the 5,033 UID changes in the recording were
+validators (73 on subnet 101). Seven of the 5,033 were not evictions: on subnet
+61 a new hotkey took over the UID with the same coldkey and registration block,
+and an archive node shows a `HotkeySwappedOnSubnet` event at each of those blocks.
+`audit` and `replay` now count such a change as a hotkey swap, not a
+deregistration; replay never scored those seven (they were inside immunity), so
+recall is unchanged. That leaves 5,026 evictions and none unexplained. A miner-only line would not have ranked any of
 them. Replay, alerts and the prospective test always used the full line; only
 the home page's examples used a miner-only line until 25 Dec, which made their
 places differ from the diagnosis. Nothing measured was affected.
@@ -122,6 +129,10 @@ Every surface now computes the place with the same function, `risk.line_rows`
 checks that the home page, diagnosis, line, simulator, Timeline, Telegram's
 daily report, CLI, MCP, Prometheus and the API agree on one snapshot that has
 validators inside the line.
+
+`neuron-doctor chain-verification --out chain-verification.json` writes all of
+this as three separate checks (the rule, the observed evictions with their block
+range, the code change), which the Accuracy page shows under "Chain verification".
 
 ## Prospective test
 

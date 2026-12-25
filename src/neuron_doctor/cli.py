@@ -593,6 +593,26 @@ def audit_evictions(
     console.print_json(json.dumps(out))
 
 
+@app.command("chain-verification")
+def chain_verification_cmd(
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    out: Path = typer.Option(None, help="Write the JSON here (the site reads it)."),
+) -> None:
+    """Check the eviction model against the chain: rule, observed evictions, code change."""
+    from .chain_verify import verify
+
+    with Store(db) as store:
+        result = verify(store)
+    text = json.dumps(result, indent=1)
+    if out:
+        out.write_text(text)
+    t = result["observed"]["totals"]
+    console.print(f"{t['evictions']} evictions, {t['hotkey_swaps']} hotkey swaps, "
+                  f"{t['unexplained']} unexplained; code check: "
+                  f"{result['code']['totals']['line_differs']} of "
+                  f"{result['code']['totals']['full_snapshots']} lines differ")
+
+
 @app.command("xray")
 def xray_cmd(
     netuid: int = typer.Argument(...),

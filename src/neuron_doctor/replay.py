@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .alerts import Alert, AlertEngine, subnet_wide_problems
+from .audit import is_hotkey_swap
 from .health import check
 from .models import BLOCK_SECONDS, SubnetSnapshot
 from .risk import BLOCKS_PER_DAY, eviction_order
@@ -68,6 +69,9 @@ class ReplayResult:
     # Evictions where the same hotkey registered again on the same UID between two
     # snapshots; found from the registration block since 24 Dec 2026.
     same_hotkey_reregistrations: int = 0
+    # A new hotkey on the UID with the same coldkey and registration block: the
+    # chain's hotkey swap. Not counted as a deregistration since 25 Dec 2026.
+    hotkey_swaps: int = 0
 
     @property
     def recall(self) -> float | None:
@@ -115,6 +119,7 @@ class ReplayResult:
             "deregistrations_observed": self.observed_deregistrations,
             "deregistrations_excluded": dict(sorted(self.excluded.items())),
             "same_hotkey_reregistrations": self.same_hotkey_reregistrations,
+            "hotkey_swaps": self.hotkey_swaps,
             "deregistrations_evaluated": self.evaluated_deregistrations,
             "warned_before_deregistration": self.warned,
             "recall": r(self.recall),
@@ -189,6 +194,7 @@ class Stepper:
         self.window: deque = deque()
         self.recent: deque = deque(maxlen=2)
         self.prev: SubnetSnapshot | None = None
+        self.hotkey_swaps = 0  # UIDs taken over by the chain's hotkey swap, not evictions
 
     def step(self, snap: SubnetSnapshot) -> tuple[list[Evicted], list[Checked], list[Alert]]:
         if self.prev is not None and snap.block <= self.prev.block:
@@ -209,6 +215,9 @@ class Stepper:
                 # again on it between the two snapshots (a new registration block).
                 if old is not None and (old.hotkey != n.hotkey
                                         or old.block_at_registration != n.block_at_registration):
+                    if is_hotkey_swap(old, n):
+                        self.hotkey_swaps += 1
+                        continue  # the chain's hotkey swap, not an eviction
                     evicted.append(Evicted(
                         (old.hotkey, old.block_at_registration), n.uid, prev.block, snap.block,
                         prev.immunity_period - (prev.block - old.block_at_registration),
@@ -319,6 +328,7 @@ def replay(
            {((life[0], 0), b) for life, b in immunity_end}, horizon, hotkeys)
     result.matched_by_hotkey = old.summary()
     result.hotkey_weeks = sum(watched_blocks.values()) * BLOCK_SECONDS / (7 * 86400)
+    result.hotkey_swaps = stepper.hotkey_swaps
     return result
 
 
