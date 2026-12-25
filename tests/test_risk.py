@@ -146,3 +146,11 @@ def test_validators_stay_in_the_line():
     v.emission_rao = max(low, 0)
     v.block_at_registration = snap.block - snap.immunity_period - 1
     assert eviction_order(snap)[0].uid == v.uid
+
+
+def test_few_non_immune_and_no_immune_means_nobody_can_be_evicted():
+    # subtensor returns no UID here, and a registration fails with NoNeuronIdAvailable.
+    snap = _snap_with(10, 0)
+    assert eviction_order(snap) == []
+    risk = assess(snap, snap.neurons[0].hotkey)
+    assert risk.rank is None and risk.candidates == 0

@@ -46,7 +46,9 @@ def line_rows(snap: SubnetSnapshot, rows: Iterable[Row]) -> list[Row]:
     pool = [r for r in rows if r[0] not in protected]
     free = [r for r in pool if snap.block - r[3] >= snap.immunity_period]
     immune = [r for r in pool if snap.block - r[3] < snap.immunity_period]
-    candidates = free if (len(free) > min_non_immune(snap) or not immune) else immune
+    # With 10 or fewer non-immune left the chain prunes an immune neuron; with no
+    # immune one either it prunes nobody (registration fails: NoNeuronIdAvailable).
+    candidates = free if len(free) > min_non_immune(snap) else immune
     return sorted(candidates, key=lambda r: (r[4], r[3], r[0]))
 
 
