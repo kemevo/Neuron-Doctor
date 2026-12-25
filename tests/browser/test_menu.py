@@ -12,7 +12,7 @@ PHONE_SIZES = ["320x640", "360x800", "390x844", "412x915"]
 BAR = """() => [...document.querySelectorAll('.top nav > a, .top nav .more-btn')]
   .filter(e => e.offsetParent !== null).map(e => {
     const r = e.getBoundingClientRect();
-    return [e.innerText.trim(), Math.round(r.left), Math.round(r.right)]; })"""
+    return [e.innerText.replace(/\s+/g, ' ').trim(), Math.round(r.left), Math.round(r.right)]; })"""
 MENU_OPEN = "() => !document.getElementById('more-menu').hidden"
 MENU_SHUT = "() => document.getElementById('more-menu').hidden"
 
@@ -37,7 +37,7 @@ def test_phone_menu(open_page, vp, theme):
     assert more.get_attribute("aria-expanded") == "true"
     box = page.locator("#more-menu").bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= width, box
-    assert page.locator("#more-menu").inner_text().split("\n") == [
+    assert [t.strip() for t in page.locator("#more-menu a").all_inner_texts()] == [
         "Guided tour", "Integrations", "API", "GitHub"]
     shot(page, f"menu-{vp}-{theme}")
     page.keyboard.press("Escape")
