@@ -9,7 +9,7 @@ import pytest
 from .conftest import finding, goto, page_checks, settle, shot, wait_js
 
 PHONE_SIZES = ["320x640", "360x800", "390x844", "412x915"]
-BAR = """() => [...document.querySelectorAll('.top nav > a, .top nav .more-btn')]
+BAR = r"""() => [...document.querySelectorAll('.top nav > a, .top nav .more-btn')]
   .filter(e => e.offsetParent !== null).map(e => {
     const r = e.getBoundingClientRect();
     return [e.innerText.replace(/\s+/g, ' ').trim(), Math.round(r.left), Math.round(r.right)]; })"""
@@ -46,7 +46,7 @@ def test_phone_menu(open_page, vp, theme):
     assert page.url.endswith("#/explore")  # Escape closed the menu and did nothing else
     more.tap()
     wait_js(page, MENU_OPEN)
-    page.locator("main h1, main h2").first.tap()
+    page.touchscreen.tap(width // 2, page.evaluate("window.innerHeight") - 20)  # outside
     wait_js(page, MENU_SHUT)
     more.tap()
     page.locator("#more-menu a", has_text="API").tap()
