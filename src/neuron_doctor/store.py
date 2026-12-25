@@ -396,6 +396,11 @@ class Store:
         close()
         return snaps, places
 
+    def newest_snapshot_id(self) -> int:
+        """Id of the newest snapshot saved (0 when empty); changes with every save."""
+        row = self._conn.execute("SELECT MAX(id) FROM snapshots").fetchone()
+        return int(row[0] or 0)
+
     def timeline_snapshots_cached(
         self, netuid: int, hotkey: str, start: int, end: int, cache: LineCache
     ) -> tuple[list[SubnetSnapshot], dict[int, tuple[int | None, int]]]:

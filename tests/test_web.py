@@ -393,3 +393,30 @@ def test_home_examples_rank_like_the_diagnosis(tmp_path):
             assert (p["rank"], p["candidates"]) == (
                 d["eviction_risk"]["rank"], d["eviction_risk"]["candidates"]), p
             assert p["candidates"] == len(eviction_order(snap))
+
+
+def test_examples_are_picked_again_when_a_new_snapshot_arrives(client, tmp_path, monkeypatch):
+    from neuron_doctor import service
+
+    c, sim, _ = client
+    c.get("/api/examples")
+    calls = []
+    real = service.examples
+
+    def counted(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(service, "examples", counted)
+    c.get("/api/examples")
+    time.sleep(0.05)
+    assert not calls  # nothing new: the cached pick is reused
+    sim.advance(100)
+    with Store(tmp_path / "db.sqlite") as store:
+        store.save(sim.snapshot())
+    c.get("/api/examples")
+    for _ in range(200):
+        if calls:
+            break
+        time.sleep(0.01)
+    assert calls  # a new snapshot starts a fresh pick, without waiting 10 minutes

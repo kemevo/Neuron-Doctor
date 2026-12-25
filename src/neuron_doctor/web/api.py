@@ -215,7 +215,7 @@ def create_app(
             return set()
         return {int(x["netuid"]) for x in a.get("subnets", []) if "netuid" in x}
 
-    cache: dict[str, tuple[float, Any]] = {}
+    cache: dict[str, tuple] = {}  # (time, answer[, snapshot version])
     refreshing: set[str] = set()
     refresh_lock = threading.Lock()
 
@@ -229,26 +229,34 @@ def create_app(
 
     failed: dict[str, float] = {}
 
+    def snapshot_version() -> int:
+        try:
+            return store().newest_snapshot_id()
+        except Exception:  # noqa: BLE001 - a missing version only means no early refresh
+            return -1
+
     def stale_while_refreshing(key: str, compute, max_age: float = 600) -> Any:
-        """Serve the last answer at once; when it is older than ``max_age``, pick a
-        new one in one background thread (never two at a time for the same key).
-        Only the very first request after a start waits for the work."""
+        """Serve the last answer at once; when it is older than ``max_age``, or a new
+        snapshot was saved since it was picked, pick a new one in one background
+        thread (never two at a time for the same key). Only the very first request
+        after a start waits for the work."""
+        version = snapshot_version()
         hit = cache.get(key)
         if hit is None:
             with refresh_lock:
                 hit = cache.get(key)
                 if hit is None:
                     out = compute()
-                    cache[key] = (time.time(), out)
+                    cache[key] = (time.time(), out, version)
                     return out
-        if time.time() - hit[0] >= max_age:
+        if time.time() - hit[0] >= max_age or (len(hit) > 2 and hit[2] != version):
             with refresh_lock:
                 start = key not in refreshing
                 refreshing.add(key)
             if start:
                 def work():
                     try:
-                        cache[key] = (time.time(), compute())
+                        cache[key] = (time.time(), compute(), version)
                         failed.pop(key, None)
                     except Exception:  # keep serving the old answer; next request retries
                         failed[key] = time.time()
