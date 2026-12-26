@@ -278,11 +278,14 @@ def _shadow(events: list[dict[str, Any]]) -> dict[str, Any]:
     for c in ("validators_stopped", "share_fell"):
         rows = [e for e in events if e["answer"] == c and e.get("shadow_validators")]
         k = [e["shadow_validators"]["kept_median"] for e in rows]
+        # Disagreement with a confirmed verdict: validators said to have stopped are
+        # mostly still there, or "other miners score higher" with the validators gone.
+        clash = (lambda x: x >= 0.5) if c == "validators_stopped" else (lambda x: x < 0.5)
         out[c] = {"with_data": len(rows), "kept_80_or_more": sum(x >= 0.8 for x in k),
                   "kept_50_to_80": sum(0.5 <= x < 0.8 for x in k),
                   "kept_under_50": sum(x < 0.5 for x in k),
-                  "confirmed_but_kept_under_50": sum(
-                      e["shadow_validators"]["kept_median"] < 0.5 and e["verdict"] == "holds"
+                  "confirmed_but_identity_disagrees": sum(
+                      clash(e["shadow_validators"]["kept_median"]) and e["verdict"] == "holds"
                       for e in rows)}
     return out
 

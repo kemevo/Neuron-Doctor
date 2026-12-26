@@ -218,8 +218,9 @@ def test_shadow_validator_identity_counts_and_never_changes_a_verdict():
               ev("share_fell", "holds", None)]
     out = _shadow(events)
     assert out["share_fell"] == {"with_data": 3, "kept_80_or_more": 1, "kept_50_to_80": 1,
-                                 "kept_under_50": 1, "confirmed_but_kept_under_50": 1}
+                                 "kept_under_50": 1, "confirmed_but_identity_disagrees": 1}
     assert out["validators_stopped"]["kept_under_50"] == 1
+    assert out["validators_stopped"]["confirmed_but_identity_disagrees"] == 0
     # verdict() takes no identity input, so the shadow cannot move a verdict
     import inspect
     assert "kept" not in inspect.getsource(verdict)
