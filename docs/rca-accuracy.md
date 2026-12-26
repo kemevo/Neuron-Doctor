@@ -49,15 +49,25 @@ miner's share of it.
   whole subnet dropped**. Total down and the share fell: **the subnet dropped
   and the share fell too**, shown with the miner's own causes. Nobody paid: a
   subnet-wide drop, said in those words.
-- **The subnet owner's key** is left out of the miner pool (version 3, same
-  day). On subnet 32 at block 9,763,316 the owner's own UID got all of the
-  incentive for 32 snapshots, so every other miner lost everything at once:
-  the total for the other miners is 0, and the diagnosis says the owner's key
-  took the miner emission. On subnet 13 the owner's coldkey takes more than
-  half of the incentive at 1,289 of 1,293 snapshots, which version 2 read as
-  permanent concentration. The total for the other miners is the median pay
-  per epoch times the part of incentive the owner did not take, and shares and
-  HHI are among the other miners.
+- **Incentive sent to the subnet owner's UIDs is burned**, so those UIDs are
+  left out of the miner pool (version 3, same day). The chain pays no incentive
+  to hotkeys of the owner's coldkey; it burns it, or recycles it when the
+  subnet's `RecycleOrBurn` is set to recycle (subtensor
+  `distribute_dividends_and_incentives`, at the commit in Chain Verification).
+  `RecycleOrBurn` reads Burn on subnets 13, 32, 61, 101 and 102, at the head and
+  at the blocks below, and the chain's own `MinerBurned` value matches our
+  owner share: subnet 13 about 0.71, subnet 102 0.25, subnet 32 1.0 from block
+  9,763,316. On subnet 32 all of the incentive went to the owner's UIDs for 32
+  snapshots, so every other miner earned nothing at once, and the diagnosis
+  says that all miner emission was burned at that block. It says nothing about
+  the owner being paid, because the owner is not.
+- **The miner pool is derived from chain data**, not read as one value: the
+  pay per epoch for miners is emission / incentive, median, over UIDs that earn
+  incentive and no dividends, times the part of incentive that is not burned.
+  Across those UIDs the value agrees to within about 1% (worst 7.6% in one
+  sample on subnet 101), because it is the same pay split by incentive. On
+  subnet 102 only 3 or 4 UIDs qualify. Shares and HHI are among the miners
+  that are paid.
 - **Emission concentration** (top-10 share up 10 points or more and normalised
   HHI at least doubled, to 0.01 or more) is shown as context on the diagnosis,
   never as a cause: it happened alongside the drop and does not by itself show
@@ -74,7 +84,7 @@ miner's share of it.
 | No cause named | 137 | 137 | | |
 
 The 187 subnet-wide drops are one moment: subnet 32 at block 9,763,316, when
-the owner's key took all of the incentive. Subnet 61 at 9,779,144 (120 drops)
+all of the incentive went to the owner's UIDs and was burned. Subnet 61 at 9,779,144 (120 drops)
 is now "other miners score higher", with emission concentration as context.
 The single contradicted case outside those (subnet 13, block 9,766,202, UID
 131, −37%) had the subnet's total miner pay unchanged and its own share at 62%
@@ -110,7 +120,7 @@ independent samples.
 each subnet's head block; `rca-prospective score` then checks only drops after
 those blocks, and refuses if the rules changed. It was started on 26 December
 2026 at 14:28 UTC with version 3. A start with version 2 at 14:17 UTC was
-replaced before it scored any drop, when the owner's key was found on subnet 32;
+replaced before it scored any drop, when the burn on subnet 32 was found;
 its manifest is kept as `manifest-v2-replaced.json`. A drop with no cause named is counted on its
 own. Drops whose 12 hours are not over yet are left out until they are.
 

@@ -483,7 +483,7 @@ async function diagView(netuid, hotkey, block) {
     el("div", { class: "grid g4" },
       kpi(m.immunity_blocks_left ? fmt.hours(m.immunity_blocks_left * 12 / 3600) : "ended", "immunity left"),
       kpi(fmt.sign(d.own_change_pct), "its emission, last day", d.own_change_pct < -20 ? "warn" : ""),
-      kpi(fmt.sign(d.subnet_change_pct), "subnet's total miner emission, last day"),
+      kpi(fmt.sign(d.subnet_change_pct), "subnet's miner emission pool (derived), last day"),
       kpi(has(m.validators_weighting) ? m.validators_weighting : "-", "validators setting weight on it",
         m.validators_weighting === 0 ? "critical" : "")),
     el("p", { class: "small faint" }, "Data from block " + d.data.block + ", " + fmt.ago(d.data.age_minutes) +
@@ -586,7 +586,7 @@ function baselineBox(netuid, hotkey, d) {
           el("tbody", {}, [["Operational health", saved.op, now.op], ["Eviction risk", saved.risk, now.risk], ["Place in line", saved.rank, now.rank],
             ["Emission (α per epoch)", has(saved.emission) ? saved.emission / 1e9 : null, has(now.emission) ? now.emission / 1e9 : null],
             ["Incentive", saved.incentive, now.incentive]].map(([n, a, b]) => el("tr", {}, el("td", {}, n), cell(a), cell(b)))))),
-        el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet's total miner emission above."));
+        el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet's miner emission pool above."));
     }
     append(box, el("div", { class: "row", style: null },
       el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.setItem(key, JSON.stringify(now)); render(); } },
@@ -1360,6 +1360,8 @@ function rcaBlock(r) {
       el("li", {}, el("b", {}, "Inconclusive: "), "too few later snapshots, a miner evicted first, or a result in between. It is never counted as right or wrong, and no percentage here includes it."),
       el("li", {}, "Miners that fall at the same block of a subnet are not independent, so each result is also counted per moment (one block) and per episode (moments on a subnet up to " +
         fmt.int(t.episode_gap_blocks || 300) + " blocks apart joined).")),
+    el("p", {}, el("b", {}, "All " + fmt.int(t.events) + " drops: "), fmt.int(t.holds) + " confirmed, " + fmt.int(t.contradicted) + " contradicted, " +
+      fmt.int(t.cannot_tell) + " inconclusive, " + fmt.int(t.no_cause_named) + " with no cause named. No accuracy percentage is given, because the inconclusive and unexplained drops are a large part."),
     el("div", { class: "scroll mt" }, el("table", {},
       el("thead", {}, el("tr", {}, ["Cause named", "Drops", "Confirmed", "Contradicted", "Inconclusive", "Moments: conf. / contr. / inc.", "Episodes: conf. / contr. / inc."]
         .map((h, k) => el("th", { class: k ? "num" : "" }, h)))),

@@ -190,7 +190,7 @@ def test_owner_key_taking_all_miner_emission_is_subnet_wide():
     d = diagnose(snap, snap.by_uid(ME).hotkey, hist)
     causes, _ = _codes(d)
     assert causes[0] == "SUBNET_WIDE_DROP"
-    assert "owner" in d.causes[0].title
+    assert "burned" in d.causes[0].title
     assert d.subnet["owner_share"] == 1.0
 
 
