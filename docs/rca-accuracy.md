@@ -64,6 +64,27 @@ miner's share of it.
   why. HHI is normalised by the number of UIDs, so a change in the number of
   miners does not move it on its own.
 
+### Old and new on the same 938 drops (26 December)
+
+| Cause | Version 1: drops (confirmed / contradicted / inconclusive) | Version 3 | Version 3 per moment | Version 3 per episode |
+| --- | --- | --- | --- | --- |
+| Whole subnet dropped | 386 (51 / 305 / 30), 8 moments | 187 (137 / 0 / 50) | 1 (1 / 0 / 0) | 1 (1 / 0 / 0) |
+| Validators stopped weighting it | 165 (140 / 0 / 25) | 166 (140 / 0 / 26) | 95 (85 / 0 / 10) | 81 (73 / 0 / 8) |
+| Other miners score higher | 250 (150 / 0 / 100) | 448 (293 / 0 / 155) | 103 (58 / 0 / 45) | 67 (39 / 0 / 28) |
+| No cause named | 137 | 137 | | |
+
+The 187 subnet-wide drops are one moment: subnet 32 at block 9,763,316, when
+the owner's key took all of the incentive. Subnet 61 at 9,779,144 (120 drops)
+is now "other miners score higher", with emission concentration as context.
+The single contradicted case outside those (subnet 13, block 9,766,202, UID
+131, −37%) had the subnet's total miner pay unchanged and its own share at 62%
+of before; version 3 names other miners scoring higher, confirmed later.
+
+Version 3 was written after looking at these same drops, so this comparison is
+not an independent test: the prospective check below is. 102 of the 137 drops
+with no cause named are one moment on subnet 61 (block 9,700,344), when the
+number of miners earning incentive went from 116 to 156.
+
 ## The check uses only later data
 
 Diagnosis and check never share a snapshot. The check reads the snapshots in
@@ -88,7 +109,7 @@ independent samples.
 `neuron-doctor rca-prospective start` freezes the version and thresholds and
 each subnet's head block; `rca-prospective score` then checks only drops after
 those blocks, and refuses if the rules changed. It was started on 26 December
-2026 at 15:55 UTC with version 3. A start with version 2 at 14:17 UTC was
+2026 at 14:28 UTC with version 3. A start with version 2 at 14:17 UTC was
 replaced before it scored any drop, when the owner's key was found on subnet 32;
 its manifest is kept as `manifest-v2-replaced.json`. A drop with no cause named is counted on its
 own. Drops whose 12 hours are not over yet are left out until they are.
