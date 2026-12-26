@@ -118,6 +118,12 @@ steps within a day.
   to 19.7% (−8%); 2 continuing miners gained.
 - Against the day-before median, each of the 102 kept 69.8% of its share. If the
   pool were split equally, 116 to 156 paid miners would leave 74.4% (−25.6%).
+- The count adds up as 140 − 9 + 25 = 156. Of the 9 that stopped earning, 8
+  were evicted between the two snapshots (their UIDs now hold new
+  registrations, which no validator weights yet) and 1 kept its hotkey but lost
+  all 10 validators' weights. Together they held 2.6% of the pool before. The
+  25 that started earning were all already registered; none is a new
+  registration.
 - So more miners being paid explains most of the drop, and the 102 lost
   somewhat more than the other continuing miners in the last step. The near
   identical 69.8% for all 102 fits a subnet that splits its pool nearly equally
