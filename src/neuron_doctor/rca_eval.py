@@ -13,9 +13,13 @@ shows it, contradicts it, or cannot tell. Diagnosis and check never share a
 snapshot, so the check is not the same data read twice. It is still not the
 operator's own account of what went wrong.
 
-* **The whole subnet dropped**: the miner's share of the subnet's miner emission
-  should hold. Holds if the median share later is at least 80% of its share
-  before the drop; contradicted below 50%.
+* **The whole subnet dropped** (version 2: the subnet's total miner emission
+  fell and this miner's share of it held): the share should keep holding. Holds
+  if the median share later is at least 80% of before; contradicted below 50%.
+  Only later snapshots where the subnet pays miners at all are used.
+* **The subnet dropped and the share fell too** (version 2): the share should
+  stay down. Holds if the median share later stays below 80% of before;
+  contradicted if it is back to 95% or more.
 * **Validators stopped weighting it** (also: axon not published): earnings
   should stay down while validators stay away. Contradicted if earnings are back
   to 80% of before for three snapshots while fewer than half the validators
@@ -26,7 +30,16 @@ operator's own account of what went wrong.
   stays below 80% of before.
 
 Anything else, including too few later snapshots or a miner evicted before
-three, is "cannot tell".
+three, is "cannot tell". "Cannot tell" is never counted as right or wrong.
+
+Shares are the on-chain incentive (a UID's share of what the subnet pays miners,
+validators that also mine included); before version 2 they were the share of the
+emission of UIDs without a validator permit.
+
+Results are given three ways: per drop (one miner), per moment (every drop at the
+same block of a subnet counted once) and per episode (moments on a subnet no more
+than ``EPISODE_GAP_BLOCKS`` apart joined), since miners that fall together are not
+independent samples.
 """
 
 from __future__ import annotations
@@ -36,7 +49,14 @@ from collections import Counter, deque
 from typing import Any
 
 from .models import BLOCK_SECONDS, SubnetSnapshot
-from .rca import BASELINE_HOURS, CHANGE_WINDOW_HOURS, diagnose
+from .rca import (
+    BASELINE_HOURS,
+    CHANGE_WINDOW_HOURS,
+    RCA_THRESHOLDS,
+    RCA_VERSION,
+    diagnose,
+    miner_pool,
+)
 from .store import Store
 
 DROP_PCT = 30.0
@@ -47,8 +67,10 @@ DROP_CODES = {
     "VALIDATORS_NOT_WEIGHTING": "validators_stopped",
     "AXON_NOT_SERVED": "validators_stopped",
     "OUTPERFORMED": "share_fell",
+    "SUBNET_DROP_AND_SHARE_FELL": "mixed",
 }
-CLASSES = ("subnet", "validators_stopped", "share_fell")
+CLASSES = ("subnet", "mixed", "validators_stopped", "share_fell")
+EPISODE_GAP_BLOCKS = 300  # moments up to three snapshots apart are one episode
 VERDICTS = ("holds", "contradicted", "cannot_tell")
 
 
@@ -74,11 +96,14 @@ def verdict(answer: str, before: dict[str, float], later: list[dict[str, Any]]) 
     if len(later) < MIN_LATER:
         return "cannot_tell"
     e0, c0, s0 = before["emission"], before["validators"], before["share"]
-    if answer == "subnet":
-        if s0 <= 0:
+    if answer in ("subnet", "mixed"):
+        paying = [x for x in later if x.get("paid", 1) > 0]
+        if s0 is None or s0 <= 0 or len(paying) < MIN_LATER:
             return "cannot_tell"
-        ratio = statistics.median(x["share"] for x in later) / s0
-        return "holds" if ratio >= 0.8 else "contradicted" if ratio < 0.5 else "cannot_tell"
+        ratio = statistics.median(x["share"] for x in paying) / s0
+        if answer == "subnet":
+            return "holds" if ratio >= 0.8 else "contradicted" if ratio < 0.5 else "cannot_tell"
+        return "holds" if ratio < 0.8 else "contradicted" if ratio >= 0.95 else "cannot_tell"
     if answer == "validators_stopped":
         if e0 <= 0 or c0 <= 0:
             return "cannot_tell"
@@ -86,7 +111,7 @@ def verdict(answer: str, before: dict[str, float], later: list[dict[str, Any]]) 
         down = [x["emission"] < 0.5 * e0 and x["validators"] < 0.5 * c0 for x in later]
         return "contradicted" if _run(back) else "holds" if _run(down) else "cannot_tell"
     if answer == "share_fell":
-        if c0 <= 0 or s0 <= 0:
+        if c0 <= 0 or not s0 or s0 <= 0:
             return "cannot_tell"
         count = statistics.median(x["validators"] for x in later)
         share = statistics.median(x["share"] for x in later)
@@ -113,6 +138,7 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
         if snap is None:
             continue
         total = _miner_total(snap)
+        pool = miner_pool(snap)
         here = {x.hotkey: x for x in snap.neurons}
         # Later data for events still open: only snapshots after their block.
         for ev in list(open_events):
@@ -126,8 +152,8 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
                 continue
             ev["later"].append({"block": b, "emission": float(r.emission_rao),
                                 "validators": r.w_in_count or 0,
-                                "share": r.emission_rao / total if total else 0.0,
-                                "axon": r.axon is not None})
+                                "share": pool.share.get(r.uid, 0.0), "paid": pool.paid,
+                                "total": pool.total, "axon": r.axon is not None})
         while hist and hist[0].block < b - keep:
             gone = hist.popleft().block
             maps.pop(gone, None)
@@ -165,10 +191,11 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
                     "before": {
                         "emission": float(med),
                         "validators": statistics.median(r.w_in_count for _b, r in own),
-                        "share": statistics.median(
-                            r.emission_rao / totals[bb] if totals.get(bb) else 0.0
-                            for bb, r in own),
+                        "share": (d.subnet or {}).get("share_before"),
+                        "total": (d.subnet or {}).get("total_miner_emission_before"),
                     },
+                    "subnet": d.subnet,
+                    "context": [c.code for c in d.context],
                     "later": [], "gone_at": None,
                 }
                 events.append(ev)
@@ -187,6 +214,37 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
     done = [e for e in events if e["window_complete"]]
     return {"netuid": netuid, "events": done, "pending": len(events) - len(done),
             "skipped": dict(skipped), "summary": summarise(done)}
+
+
+def _majority(verdicts: list[str]) -> str:
+    c = Counter(verdicts).most_common()
+    if len(c) > 1 and c[0][1] == c[1][1]:
+        return "cannot_tell"
+    return c[0][0]
+
+
+def grouped(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per cause: verdicts counted per moment and per episode (majority of its drops;
+    a tie is "cannot tell")."""
+    out = {}
+    for cls in CLASSES:
+        evs = [e for e in events if e["answer"] == cls]
+        moments: dict[tuple, list[str]] = {}
+        for e in evs:
+            moments.setdefault((e.get("netuid", 0), e.get("block", 0)), []).append(e["verdict"])
+        episodes: list[list[str]] = []
+        last: tuple | None = None
+        for key in sorted(moments):
+            if last is None or key[0] != last[0] or key[1] - last[1] > EPISODE_GAP_BLOCKS:
+                episodes.append([])
+            episodes[-1].extend(moments[key])
+            last = key
+        out[cls] = {
+            "moments": dict(Counter(_majority(v) for v in moments.values())),
+            "episodes": dict(Counter(_majority(v) for v in episodes)),
+            "moment_count": len(moments), "episode_count": len(episodes),
+        }
+    return out
 
 
 def summarise(events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -209,5 +267,11 @@ def summarise(events: list[dict[str, Any]]) -> dict[str, Any]:
         "eviction_cause_listed_first": sum(e["top"] == "LOWEST_EMISSION_NOT_IMMUNE"
                                            for e in events),
         "per_cause": per,
+        "per_cause_grouped": grouped(events),
+        "context_emission_concentrated": sum("EMISSION_CONCENTRATED" in e.get("context", [])
+                                             for e in events),
         "future_hours": FUTURE_HOURS,
+        "rca_version": RCA_VERSION,
+        "thresholds": RCA_THRESHOLDS,
+        "episode_gap_blocks": EPISODE_GAP_BLOCKS,
     }

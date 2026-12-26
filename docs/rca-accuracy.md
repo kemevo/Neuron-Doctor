@@ -17,6 +17,44 @@ the history up to that block. Only events where the diagnosis had the
 incoming-weight data it relies on, at the event and a day earlier, are used.
 The answer is the first cause in its list that explains a drop.
 
+## Version 2 of the subnet-wide cause (26 December 2026)
+
+The first measurement (26 Dec, 938 drops) showed the "whole subnet dropped"
+cause failing: 305 of its 386 drops were contradicted, but they came from four
+moments only. Two things were wrong:
+
+- The cause was judged from the subnet's median miner. On subnet 61 at block
+  9,779,144 the median fell because the top 10 miners' share of miner pay went
+  from 9% to 67% (normalised HHI 0.004 to 0.21) while the total stayed the same:
+  most miners lost share, so "the whole subnet dropped" was wrong for them.
+- On subnet 32 at block 9,763,316 the subnet paid miners nothing for several
+  snapshots. Every miner's share then read as 0, which the check counted as
+  contradicting the cause; it should have been "cannot tell" until the subnet
+  paid miners again.
+
+Version 2 (`RCA_VERSION` in `rca.py`, thresholds in `RCA_THRESHOLDS`, both
+written into every result) judges the subnet from three figures together: the
+miner's own emission change, the subnet's total miner pay per epoch, and the
+miner's share of it.
+
+- **Share** is the on-chain incentive: a UID's share of what the subnet pays
+  miners. Validators that also mine are included; on subnet 13 about 70% of the
+  incentive goes to UIDs that hold a validator permit, so "UIDs without a
+  permit" is not the miners.
+- **Total miner pay** is read from UIDs that earn incentive and no dividends
+  (all of their emission is miner pay): emission / incentive, median. When no
+  such UID exists the total cannot be read, and the diagnosis says so instead
+  of naming a subnet cause.
+- Total down 20% or more and the share held (80% or more of before): **the
+  whole subnet dropped**. Total down and the share fell: **the subnet dropped
+  and the share fell too**, shown with the miner's own causes. Nobody paid: a
+  subnet-wide drop, said in those words.
+- **Emission concentration** (top-10 share up 10 points or more and normalised
+  HHI at least doubled, to 0.01 or more) is shown as context on the diagnosis,
+  never as a cause: it happened alongside the drop and does not by itself show
+  why. HHI is normalised by the number of UIDs, so a change in the number of
+  miners does not move it on its own.
+
 ## The check uses only later data
 
 Diagnosis and check never share a snapshot. The check reads the snapshots in
@@ -28,8 +66,20 @@ the 12 hours after the event; each cause implies something about them:
 | Validators stopped weighting it (or its axon is gone) | for three snapshots in a row, earnings stay below half of before and fewer than half the validators weight it | for three snapshots in a row, earnings are back to 80% of before while fewer than half the validators weight it |
 | Other miners score higher | at least 80% of the validators still weight it and its share stays below 80% of before (medians) | fewer than half the validators weight it (they left, which is another cause) |
 
+Version 2 adds: subnet dropped and share fell holds if the share later stays
+below 80% of before, and is contradicted if it is back to 95% or more. For both
+subnet causes only later snapshots where the subnet pays miners are used.
+
 Anything else is "cannot tell", including fewer than three later snapshots or
-a miner evicted before three. A drop with no cause named is counted on its
+a miner evicted before three. "Cannot tell" is never counted as right or wrong.
+Results are given per drop, per moment (one block of a subnet) and per episode
+(moments up to 300 blocks apart), because miners that fall together are not
+independent samples.
+
+`neuron-doctor rca-prospective start` freezes the version and thresholds and
+each subnet's head block; `rca-prospective score` then checks only drops after
+those blocks, and refuses if the rules changed. It was started on 26 December
+2026 with version 2. A drop with no cause named is counted on its
 own. Drops whose 12 hours are not over yet are left out until they are.
 
 ## What it does and does not show

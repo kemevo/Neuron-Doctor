@@ -483,7 +483,7 @@ async function diagView(netuid, hotkey, block) {
     el("div", { class: "grid g4" },
       kpi(m.immunity_blocks_left ? fmt.hours(m.immunity_blocks_left * 12 / 3600) : "ended", "immunity left"),
       kpi(fmt.sign(d.own_change_pct), "its emission, last day", d.own_change_pct < -20 ? "warn" : ""),
-      kpi(fmt.sign(d.subnet_change_pct), "subnet median emission, last day"),
+      kpi(fmt.sign(d.subnet_change_pct), "subnet's total miner emission, last day"),
       kpi(has(m.validators_weighting) ? m.validators_weighting : "-", "validators setting weight on it",
         m.validators_weighting === 0 ? "critical" : "")),
     el("p", { class: "small faint" }, "Data from block " + d.data.block + ", " + fmt.ago(d.data.age_minutes) +
@@ -497,7 +497,7 @@ async function diagView(netuid, hotkey, block) {
   }
   const causes = el("div", { class: "stack", "data-tour": "causes" }, el("h2", {}, "Likely causes, with evidence"));
   append(wrap, causes);
-  if (!d.causes.length) append(causes, el("p", { class: "muted" }, "No cause stands out in the recorded data."));
+  if (!d.causes.length) append(causes, el("p", { class: "muted" }, "No cause stands out in the recorded data, so the exact cause is not known."));
   for (const c of d.causes) {
     append(causes, el("div", { class: "cause " + c.confidence },
       el("div", { class: "row spread" }, el("span", { class: "t" }, c.title),
@@ -507,6 +507,15 @@ async function diagView(netuid, hotkey, block) {
         has(e.reference) ? " (" + (e.reference_kind || "compared with") + ": " + e.reference + ")" : "", " · block " + e.block,
         e.evidence_type ? el("i", { class: "etype " + e.evidence_type, title: etypeHelp[e.evidence_type] || "" }, " " + e.evidence_type) : null))),
       el("div", { class: "fix" }, el("b", {}, "Next step: "), c.fix)));
+  }
+  if ((d.context || []).length) {
+    append(wrap, el("div", { class: "stack" }, el("h3", {}, "Around this drop (context, not a cause)"),
+      d.context.map((c) => el("div", { class: "cause low" },
+        el("div", { class: "row spread" }, el("span", { class: "t" }, c.title), tag("context", "info")),
+        el("p", { class: "muted mt0" }, c.explanation),
+        el("div", { class: "ev" }, c.evidence.map((e) => el("span", {}, e.what + ": ", el("b", {}, evValue(e.value)),
+          has(e.reference) ? " (" + (e.reference_kind || "compared with") + ": " + e.reference + ")" : "", " · block " + e.block))),
+        el("div", { class: "fix" }, el("b", {}, "Next step: "), c.fix)))));
   }
   const det = el("details", {}, el("summary", {}, "All findings (" + d.findings.length + ")"));
   for (const f of d.findings) {
@@ -577,7 +586,7 @@ function baselineBox(netuid, hotkey, d) {
           el("tbody", {}, [["Operational health", saved.op, now.op], ["Eviction risk", saved.risk, now.risk], ["Place in line", saved.rank, now.rank],
             ["Emission (α per epoch)", has(saved.emission) ? saved.emission / 1e9 : null, has(now.emission) ? now.emission / 1e9 : null],
             ["Incentive", saved.incentive, now.incentive]].map(([n, a, b]) => el("tr", {}, el("td", {}, n), cell(a), cell(b)))))),
-        el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet median above."));
+        el("p", { class: "small muted" }, "A change here includes whatever moved on the whole subnet; compare it with the subnet's total miner emission above."));
     }
     append(box, el("div", { class: "row", style: null },
       el("button", { class: "ghost small", type: "button", onclick: () => { localStorage.setItem(key, JSON.stringify(now)); render(); } },
@@ -1333,27 +1342,36 @@ function chainBlock(c) {
 
 // Root cause analysis checked against what happened after each diagnosis.
 function rcaBlock(r) {
-  if (r && r.available === false) return [el("h2", {}, "Why earnings dropped: does the named cause hold up?"),
-    el("p", { class: "muted" }, "No result has been published yet for this check.")];
+  const head = el("h2", { id: "rca" }, "Why earnings dropped: does the named cause hold up?");
+  if (r && r.available === false) return [head, el("p", { class: "muted" }, "No result has been published yet for this check.")];
   if (!r || !r.totals) return null;
   const t = r.totals;
-  const names = { subnet: "whole subnet dropped", validators_stopped: "validators stopped weighting it", share_fell: "other miners score higher" };
-  const pc = t.per_cause || {};
-  return [el("h2", {}, "Why earnings dropped: does the named cause hold up?"),
-    el("p", { class: "muted" }, "Each time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run as the site would have run it then. " +
-      "Its cause is then checked only against the " + (t.future_hours || 12) + " hours of snapshots after it, which the diagnosis never saw: each cause implies " +
-      "something about what comes next, and the later data shows it, contradicts it, or cannot tell. This is not the operator's own account of what went wrong."),
-    el("div", { class: "grid g4" },
-      kpi(fmt.int(t.events), "drops checked"),
-      kpi(fmt.int(t.holds), "causes that held up in later data", t.holds ? "ok" : ""),
-      kpi(fmt.int(t.contradicted), "causes that later data contradicted", t.contradicted ? "warn" : ""),
-      kpi(fmt.int(t.cannot_tell + t.no_cause_named), "cannot tell, or no cause named (" + fmt.int(t.no_cause_named) + ")")),
+  const names = { subnet: "whole subnet dropped", mixed: "subnet dropped and own share fell", validators_stopped: "validators stopped weighting it",
+    share_fell: "other miners score higher" };
+  const pc = t.per_cause || {}, g = t.per_cause_grouped || {};
+  const vcell = (o, k) => el("td", { class: "num" }, fmt.int((o || {})[k] || 0));
+  const pm = r.prospective_manifest, ps = r.prospective_score;
+  return [head,
+    el("p", { class: "muted" }, "A separate check from the eviction warnings above. Each time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run " +
+      "as the site would have run it then. Its cause is then checked only against the " + (t.future_hours || 12) + " hours of snapshots after it, which the diagnosis never saw."),
+    el("ul", { class: "small muted" },
+      el("li", {}, el("b", {}, "Confirmed: "), "what the cause predicts for the next hours happened (for example, the miner's share of the subnet's miner pay held after a subnet-wide drop)."),
+      el("li", {}, el("b", {}, "Contradicted: "), "the later data shows the opposite (the share fell by half, or earnings came back while validators stayed away)."),
+      el("li", {}, el("b", {}, "Inconclusive: "), "too few later snapshots, a miner evicted first, or a result in between. It is never counted as right or wrong, and no percentage here includes it."),
+      el("li", {}, "Miners that fall at the same block of a subnet are not independent, so each result is also counted per moment (one block) and per episode (moments on a subnet up to " +
+        fmt.int(t.episode_gap_blocks || 300) + " blocks apart joined).")),
     el("div", { class: "scroll mt" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["Cause named", "Named", "Held up", "Contradicted", "Cannot tell"].map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
-      el("tbody", {}, Object.keys(names).map((c) => el("tr", {}, el("td", {}, names[c]),
-        el("td", { class: "num" }, fmt.int((pc[c] || {}).named)), el("td", { class: "num" }, fmt.int((pc[c] || {}).holds)),
-        el("td", { class: "num" }, fmt.int((pc[c] || {}).contradicted)), el("td", { class: "num" }, fmt.int((pc[c] || {}).cannot_tell))))))),
-    el("p", { class: "small muted" }, "Generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out."),
+      el("thead", {}, el("tr", {}, ["Cause named", "Drops", "Confirmed", "Contradicted", "Inconclusive", "Moments: conf. / contr. / inc.", "Episodes: conf. / contr. / inc."]
+        .map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
+      el("tbody", {}, Object.keys(names).filter((c) => pc[c]).map((c) => el("tr", {}, el("td", {}, names[c]),
+        vcell(pc[c], "named"), vcell(pc[c], "holds"), vcell(pc[c], "contradicted"), vcell(pc[c], "cannot_tell"),
+        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).moments || {})[k] || 0)).join(" / ")),
+        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).episodes || {})[k] || 0)).join(" / "))))))),
+    el("p", { class: "small muted" }, fmt.int(t.events) + " drops checked; " + fmt.int(t.no_cause_named) + " had no cause named, so the exact cause is not known for them. " +
+      (has(t.context_emission_concentrated) ? fmt.int(t.context_emission_concentrated) + " came with emission concentrating on fewer miners (shown as context on the diagnosis, not as a cause). " : "") +
+      "Rules " + (t.rca_version || "before version 2") + "; generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out."),
+    pm ? el("div", { class: "notice mt" }, "Prospective check: the rules " + pm.rca_version + " were frozen on " + pm.started_at +
+      "; only drops after that are scored, on new data. " + (ps ? fmt.int(ps.totals.events) + " drops so far (" + ps.generated_at + ")." : "First results after 31 December.")) : null,
     el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/rca-accuracy", download: "neuron-doctor-rca-accuracy.json" }, "Download JSON"),
       el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/rca-accuracy.md", rel: "noopener" }, "Method on GitHub"))];
 }

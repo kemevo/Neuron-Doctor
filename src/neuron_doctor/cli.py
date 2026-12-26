@@ -246,6 +246,9 @@ def _print_causes(d) -> None:
                    if e.reference is not None else "")
             console.print(f"          evidence: {e.what} = {e.value}{ref} at block {e.block}")
         console.print(f"          fix: {c.fix}")
+    for c in getattr(d, "context", []):
+        console.print(f"context (not a cause): {c.title}")
+        console.print(f"          {c.explanation}")
 
 
 @app.command("check")
@@ -280,6 +283,9 @@ def check_cmd(
         out["causes"] = [
             {**asdict(c), "confidence": c.confidence} for c in d.causes
         ]
+        out["context"] = [asdict(c) for c in d.context]
+        out["subnet_emission"] = d.subnet
+        out["rca_version"] = d.rca_version
         console.print_json(json.dumps(out, default=str))
     else:
         _print_report(report)
@@ -900,6 +906,58 @@ def rca_accuracy_cmd(
             "subnets": results}
     out.write_text(json.dumps(data, indent=1), encoding="utf-8")
     console.print(f"wrote {out}")
+
+
+@app.command("rca-prospective")
+def rca_prospective_cmd(
+    action: str = typer.Argument(..., help="start | score"),
+    db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data."),
+    folder: Path = typer.Option("data/rca-prospective", "--dir", help="Manifest and score."),
+) -> None:
+    """Root cause checked on new data only: ``start`` freezes the version, thresholds
+    and each subnet's head block; ``score`` checks only drops after those blocks, and
+    refuses if the rules changed since ``start``."""
+    import datetime as _dt
+    import os
+
+    from . import rca_eval
+    from .rca import RCA_THRESHOLDS, RCA_VERSION
+
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest_path = folder / "manifest.json"
+    with Store(db, read_only=True) as store:
+        if action == "start":
+            if manifest_path.exists():
+                console.print(f"[red]{manifest_path} exists; a started test is not "
+                              "restarted[/red]")
+                raise typer.Exit(2)
+            manifest = {
+                "started_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+                "rca_version": RCA_VERSION, "thresholds": RCA_THRESHOLDS,
+                "engine_commit": os.environ.get("NEURON_DOCTOR_COMMIT"),
+                "start_blocks": {str(n): store.latest_block(n) for n in store.netuids()},
+                "rule": "Only drops at blocks after each subnet's start block are scored.",
+            }
+            manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            console.print(f"wrote {manifest_path}")
+            return
+        if action != "score":
+            console.print("[red]action must be start or score[/red]")
+            raise typer.Exit(2)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest["rca_version"] != RCA_VERSION or manifest["thresholds"] != RCA_THRESHOLDS:
+            console.print("[red]the root cause rules changed since start; not scoring[/red]")
+            raise typer.Exit(3)
+        events = []
+        for key, start in manifest["start_blocks"].items():
+            if start is None:
+                continue
+            r = rca_eval.evaluate(store, int(key))
+            events += [e for e in r["events"] if e["block"] > start]
+    data = {"generated_at": _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            "manifest": manifest, "totals": rca_eval.summarise(events)}
+    (folder / "score.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+    console.print(f"{len(events)} drops after the start blocks; wrote {folder / 'score.json'}")
 
 
 @app.command("web")

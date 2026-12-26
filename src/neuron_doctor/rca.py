@@ -22,7 +22,18 @@ from .risk import eviction_order, registrations_per_day
 
 BASELINE_HOURS = 24.0
 CHANGE_WINDOW_HOURS = 24.0
-SUBNET_WIDE_RATIO = 0.5  # the subnet fell at least half as much as you: subnet-wide
+# Root cause rules, version 2 (26 Dec 2026). The subnet-wide cause is judged from
+# the subnet's total miner emission and this miner's share of it, never from the
+# median miner alone (a median falls when emission concentrates on a few miners).
+RCA_VERSION = "2026-12-26.v2"
+RCA_THRESHOLDS = {
+    "own_drop_pct": -20.0,        # a drop worth explaining
+    "total_drop_pct": -20.0,      # the subnet's total miner emission fell this much
+    "share_held_ratio": 0.8,      # share now / share before at or above this: held
+    "concentration_top10_rise": 0.10,   # top-10 share rose by at least 10 points
+    "concentration_hhi_ratio": 2.0,     # and normalised HHI at least doubled
+    "concentration_hhi_min": 0.01,      # to at least this
+}
 
 
 @dataclass
@@ -82,6 +93,47 @@ class Cause:
 
 
 @dataclass
+class MinerPool:
+    """The subnet's miner emission at one snapshot.
+
+    ``share`` is each UID's on-chain incentive: its share of what the subnet pays
+    miners, validators that also mine included. ``total`` is that pay per epoch
+    in rao, read from UIDs that earn incentive and no dividends (their emission is
+    all incentive): emission / incentive, median. It is None when no such UID
+    exists, so the total cannot be read; 0 when no UID earns incentive.
+    """
+
+    total: float | None
+    share: dict[int, float]
+    paid: int
+    top10: float | None
+    hhi: float | None
+    hhi_norm: float | None
+
+
+def miner_pool(snap: SubnetSnapshot) -> MinerPool:
+    inc = {n.uid: float(n.incentive) for n in snap.neurons}
+    s = sum(inc.values())
+    if s <= 0:
+        return MinerPool(0.0 if snap.neurons else None, {u: 0.0 for u in inc}, 0, None, None, None)
+    share = {u: v / s for u, v in inc.items()}
+    pure = [n.emission_rao / n.incentive for n in snap.neurons
+            if n.incentive > 0 and n.dividends == 0]
+    total = statistics.median(pure) if pure else None
+    top = sorted(share.values(), reverse=True)
+    hhi = sum(x * x for x in top)
+    size = max(len(top), snap.max_uids or 0)
+    norm = (hhi - 1 / size) / (1 - 1 / size) if size > 1 else 1.0
+    return MinerPool(total, share, sum(1 for v in inc.values() if v > 0), sum(top[:10]), hhi,
+                     max(norm, 0.0))
+
+
+def _median(values):
+    values = [v for v in values if v is not None]
+    return statistics.median(values) if values else None
+
+
+@dataclass
 class Diagnosis:
     netuid: int
     hotkey: str
@@ -92,6 +144,11 @@ class Diagnosis:
     subnet_change_pct: float | None
     causes: list[Cause]
     change_hours: float | None = None
+    # Findings that describe the subnet around the drop but are not causes of it
+    # (emission concentrating, no comparable subnet data). Never sent as a cause.
+    context: list[Cause] = field(default_factory=list)
+    subnet: dict | None = None  # the miner-pool figures the subnet-wide check used
+    rca_version: str = RCA_VERSION
 
     @property
     def headline(self) -> str:
@@ -106,7 +163,7 @@ class Diagnosis:
         if self.own_change_pct is not None:
             parts.append(f"your emission {self.own_change_pct:+.0f}% in {span}")
         if self.subnet_change_pct is not None:
-            parts.append(f"subnet median {self.subnet_change_pct:+.0f}%")
+            parts.append(f"subnet miner emission {self.subnet_change_pct:+.0f}%")
         return ", ".join(parts)
 
 
@@ -169,30 +226,104 @@ def diagnose(
     own_change = subnet_change = None
     if own_base:
         own_change = _pct(n.emission_rao, statistics.median(r.emission_rao for r in own_base))
-    miners_now = [m.emission_rao for m in snap.neurons if not m.validator_permit]
-    if base_snaps and miners_now:
-        base_meds = [
-            statistics.median([m.emission_rao for m in b.neurons if not m.validator_permit] or [0])
-            for b in base_snaps
-        ]
-        subnet_change = _pct(statistics.median(miners_now), statistics.median(base_meds))
 
     findings = {f.code: f for f in report.findings}
+    t = RCA_THRESHOLDS
+    context: list[Cause] = []
 
-    # 1. Subnet-wide: you fell, but so did everyone. Not your problem.
-    if (
-        own_change is not None and subnet_change is not None and own_change < -20
-        and subnet_change <= own_change * SUBNET_WIDE_RATIO
-    ):
+    # 1. The subnet as a whole: total miner emission, this miner's share of it, and
+    # how concentrated it is, now against the baseline day.
+    pool = miner_pool(snap)
+    base_pools = [(b, miner_pool(b)) for b in base_snaps]
+    total0 = _median(p.total for _b, p in base_pools)
+    own_blocks = {b.block for b in base_snaps
+                  if (r := b.by_uid(n.uid)) is not None
+                  and r.block_at_registration == n.block_at_registration}
+    share0 = _median(p.share.get(n.uid) for b, p in base_pools if b.block in own_blocks)
+    share_now = pool.share.get(n.uid)
+    share_ratio = (share_now / share0) if share0 and share_now is not None else None
+    if pool.total is not None and total0:
+        subnet_change = _pct(pool.total, total0)
+    subnet_info = {
+        "total_miner_emission": pool.total, "total_miner_emission_before": total0,
+        "total_change_pct": round(subnet_change, 1) if subnet_change is not None else None,
+        "share": share_now, "share_before": share0,
+        "share_ratio": round(share_ratio, 3) if share_ratio is not None else None,
+        "top10_share": pool.top10, "top10_share_before": _median(p.top10 for _b, p in base_pools),
+        "hhi_norm": pool.hhi_norm, "hhi_norm_before": _median(p.hhi_norm for _b, p in base_pools),
+        "paid_miners": pool.paid, "paid_miners_before": _median(p.paid for _b, p in base_pools),
+    }
+    dropped = own_change is not None and own_change < t["own_drop_pct"]
+    if dropped and (pool.total is None or not total0 or share0 is None):
+        context.append(Cause(
+            "SUBNET_COMPARISON_UNAVAILABLE",
+            "The subnet-wide comparison could not be made",
+            "The subnet's total miner emission or this miner's earlier share could not be "
+            "read for both times, so whether the whole subnet fell is not known.",
+            "Judge from the other findings.",
+            [Evidence("total miner emission now (rao)", snap.block, pool.total),
+             Evidence("total miner emission before (rao, median)",
+                      base_snaps[-1].block if base_snaps else snap.block, total0)],
+        ))
+    elif dropped and pool.total == 0:
         causes.append(Cause(
             "SUBNET_WIDE_DROP",
-            "The whole subnet dropped, not just you",
-            "Your emission fell about as much as the subnet's median miner.",
-            "Nothing to fix on your side; watch the subnet's announcements.",
+            "The subnet paid no miner emission at this block",
+            "No miner earned incentive at this snapshot, so every miner's emission fell "
+            "together. This is the subnet, not this miner.",
+            "Nothing to fix on your side; watch the subnet's announcements and the next "
+            "snapshots.",
             [Evidence("own emission change %", snap.block, round(own_change, 1)),
-             Evidence("subnet median emission change %", snap.block,
-                      round(subnet_change, 1))],
+             Evidence("total miner emission (rao)", snap.block, 0, total0, "before")],
         ))
+    elif dropped and subnet_change is not None and subnet_change <= t["total_drop_pct"]:
+        held = share_ratio is not None and share_ratio >= t["share_held_ratio"]
+        ev = [Evidence("own emission change %", snap.block, round(own_change, 1)),
+              Evidence("subnet total miner emission change %", snap.block,
+                       round(subnet_change, 1)),
+              Evidence("share of miner emission", snap.block, round(share_now or 0, 6),
+                       round(share0, 6))]
+        if held:
+            causes.append(Cause(
+                "SUBNET_WIDE_DROP",
+                "The whole subnet dropped, not just you",
+                "The subnet's total miner emission fell and your share of it held.",
+                "Nothing to fix on your side; watch the subnet's announcements.",
+                ev,
+            ))
+        else:
+            causes.append(Cause(
+                "SUBNET_DROP_AND_SHARE_FELL",
+                "The subnet dropped, and your share fell too",
+                "The subnet's total miner emission fell, and your share of it fell as well, "
+                "so more than one cause may be at work.",
+                "Check the other findings for your own part of the drop.",
+                ev,
+            ))
+
+    # Emission concentrating on a few miners: context, not a proven cause.
+    top0, hhi0 = subnet_info["top10_share_before"], subnet_info["hhi_norm_before"]
+    if (dropped and pool.top10 is not None and top0 is not None and hhi0 is not None
+            and pool.hhi_norm is not None
+            and pool.top10 - top0 >= t["concentration_top10_rise"]
+            and pool.hhi_norm >= t["concentration_hhi_min"]
+            and pool.hhi_norm >= t["concentration_hhi_ratio"] * max(hhi0, 1e-9)):
+        context.append(Cause(
+            "EMISSION_CONCENTRATED",
+            "Miner emission moved to fewer miners",
+            "The top 10 miners' share of miner emission and its concentration (HHI) rose "
+            "sharply in the same window. This happened alongside the drop; it does not by "
+            "itself show why.",
+            "Compare your output with the miners that gained, and read the subnet's "
+            "announcements for a scoring change.",
+            [Evidence("top-10 share of miner emission", snap.block, round(pool.top10, 3),
+                      round(top0, 3)),
+             Evidence("concentration (normalised HHI)", snap.block, round(pool.hhi_norm, 4),
+                      round(hhi0, 4)),
+             Evidence("miners earning incentive", snap.block, pool.paid,
+                      subnet_info["paid_miners_before"])],
+        ))
+    subnet_wide = {c.code for c in causes} & {"SUBNET_WIDE_DROP"}
 
     if role == "miner":
         # 2. Validators stopped weighting this miner: fewer validators, not just a
@@ -249,9 +380,7 @@ def diagnose(
         # 4. Out-competed: as many validators weight it, but its share of their
         # weight fell. (A count says nothing about *which* validators; the
         # wording claims only what the data shows.)
-        if own_base and own_change is not None and own_change < -30 and "SUBNET_WIDE_DROP" not in {
-            c.code for c in causes
-        }:
+        if own_base and own_change is not None and own_change < -30 and not subnet_wide:
             base_count = statistics.median((r.w_in_count or 0) for r in own_base)
             shares = [r.w_in_share for r in own_base if r.w_in_share is not None]
             base_share = statistics.median(shares) if shares else None
@@ -378,4 +507,4 @@ def diagnose(
     order = {"high": 0, "medium": 1, "low": 2}
     causes.sort(key=lambda c: order[c.confidence])
     return Diagnosis(snap.netuid, hotkey, snap.block, role, report, own_change, subnet_change,
-                     causes, change_hours)
+                     causes, change_hours, context, subnet_info)

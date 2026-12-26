@@ -458,6 +458,11 @@ def create_app(
             return {"available": False, "message": "No root cause accuracy result yet."}
         data = static_json(path, "root cause accuracy report")
         data["available"] = True
+        pro = Path(path).parent / "rca-prospective"
+        for name in ("manifest", "score"):
+            f = pro / f"{name}.json"
+            if f.exists():
+                data[f"prospective_{name}"] = json.loads(f.read_text(encoding="utf-8"))
         for s in data.get("subnets", []):
             s.pop("events_list", None)
         return data

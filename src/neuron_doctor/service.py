@@ -420,6 +420,9 @@ def diagnosis(store: Store, netuid: int, hotkey: str, block: int | None = None
         "metrics": h.metrics,
         "findings": [asdict(f) for f in h.findings],
         "causes": [{**asdict(c), "confidence": c.confidence} for c in d.causes],
+        "context": [asdict(c) for c in d.context],
+        "subnet_emission": d.subnet,
+        "rca_version": d.rca_version,
         "actions": recommended_actions(d, risk, targets),
         "own_change_pct": d.own_change_pct,
         "subnet_change_pct": d.subnet_change_pct,
@@ -505,8 +508,8 @@ def recommended_actions(d, risk: dict, targets) -> list[dict[str, Any]]:
                             "title": c.title, "text": c.fix})
             continue
         if c.code == "SUBNET_WIDE_DROP":
-            text = ("The recent emission drop is subnet-wide, so there is no sign of a fault "
-                    "in this miner from it.")
+            text = ("The subnet's total miner emission fell and this miner's share of it held, "
+                    "so the drop shows no sign of a fault in this miner.")
             if risk["level"] in ("critical", "warn"):
                 text += " The eviction risk above still holds: it depends on emission compared " \
                         "with the other neurons, not on the drop itself."
