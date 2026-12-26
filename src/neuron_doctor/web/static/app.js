@@ -1363,13 +1363,14 @@ function rcaBlock(r) {
     el("div", { class: "scroll mt" }, el("table", {},
       el("thead", {}, el("tr", {}, ["Cause named", "Drops", "Confirmed", "Contradicted", "Inconclusive", "Moments: conf. / contr. / inc.", "Episodes: conf. / contr. / inc."]
         .map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
-      el("tbody", {}, Object.keys(names).filter((c) => pc[c]).map((c) => el("tr", {}, el("td", {}, names[c]),
+      el("tbody", {}, Object.keys(names).filter((c) => (pc[c] || {}).named).map((c) => el("tr", {}, el("td", {}, names[c]),
         vcell(pc[c], "named"), vcell(pc[c], "holds"), vcell(pc[c], "contradicted"), vcell(pc[c], "cannot_tell"),
         el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).moments || {})[k] || 0)).join(" / ")),
         el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).episodes || {})[k] || 0)).join(" / "))))))),
     el("p", { class: "small muted" }, fmt.int(t.events) + " drops checked; " + fmt.int(t.no_cause_named) + " had no cause named, so the exact cause is not known for them. " +
       (has(t.context_emission_concentrated) ? fmt.int(t.context_emission_concentrated) + " came with emission concentrating on fewer miners (shown as context on the diagnosis, not as a cause). " : "") +
-      "Rules " + (t.rca_version || "before version 2") + "; generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out."),
+      "Rules " + (t.rca_version || "before version 2") + "; generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out. " +
+      "These rules were last changed after looking at these same drops, so this table is not an independent test; the prospective check below is."),
     pm ? el("div", { class: "notice mt" }, "Prospective check: the rules " + pm.rca_version + " were frozen on " + pm.started_at +
       "; only drops after that are scored, on new data. " + (ps ? fmt.int(ps.totals.events) + " drops so far (" + ps.generated_at + ")." : "First results after 31 December.")) : null,
     el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/rca-accuracy", download: "neuron-doctor-rca-accuracy.json" }, "Download JSON"),
