@@ -317,8 +317,9 @@ def diagnose(
                        round(share0, 6))]
         own0 = subnet_info["owner_share_before"]
         if pool.owner_share is not None and own0 is not None and pool.owner_share - own0 >= 0.05:
-            ev.append(Evidence("share of incentive sent to the owner's UIDs (burned or recycled)", snap.block,
-                               round(pool.owner_share, 3), round(own0, 3)))
+            ev.append(Evidence("share of incentive sent to the owner's UIDs (burned or "
+                               "recycled)", snap.block, round(pool.owner_share, 3),
+                               round(own0, 3)))
         if held:
             causes.append(Cause(
                 "SUBNET_WIDE_DROP",
