@@ -203,3 +203,36 @@ def test_owner_share_is_left_out_of_the_other_miners_pool():
     assert abs(pool.owner_share - 0.5) < 1e-9
     assert abs(pool.total - M * 0.5) < M * 1e-6
     assert abs(pool.share[ME] - 1 / 31) < 1e-9
+
+
+def test_shadow_validator_identity_counts_and_never_changes_a_verdict():
+    from neuron_doctor.rca_eval import _shadow
+
+    def ev(answer, verdict, kept):
+        return {"answer": answer, "verdict": verdict,
+                "shadow_validators": {"before": 5, "kept_median": kept} if kept is not None
+                else None}
+
+    events = [ev("share_fell", "holds", 0.2), ev("share_fell", "holds", 0.9),
+              ev("share_fell", "cannot_tell", 0.6), ev("validators_stopped", "holds", 0.1),
+              ev("share_fell", "holds", None)]
+    out = _shadow(events)
+    assert out["share_fell"] == {"with_data": 3, "kept_80_or_more": 1, "kept_50_to_80": 1,
+                                 "kept_under_50": 1, "confirmed_but_kept_under_50": 1}
+    assert out["validators_stopped"]["kept_under_50"] == 1
+    # verdict() takes no identity input, so the shadow cannot move a verdict
+    import inspect
+    assert "kept" not in inspect.getsource(verdict)
+
+
+def test_evaluate_records_the_shadow_from_stored_weights(tmp_path):
+    from neuron_doctor import rca_eval
+    from neuron_doctor.store import Store
+
+    sim = SimulatedSubnet(seed=7, registrations_every=10**7)
+    with Store(tmp_path / "db.sqlite") as store:
+        for _ in range(60):
+            store.save(sim.snapshot())
+            sim.advance(100)
+        r = rca_eval.evaluate(store, sim.netuid)
+    assert all("shadow_validators" in e and "_sup0" not in e for e in r["events"])

@@ -133,6 +133,17 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
     open_events: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     skipped = Counter()
+    # Shadow measure (does not change any verdict): which validators weight the miner,
+    # by hotkey, so a count that holds while the validators themselves change shows.
+    # Weights are stored only from block 9,786,066 (24 Dec 2026) on.
+    weight_blocks = set(store.weight_blocks(netuid, start, end))
+
+    def supporters(block: int, uid: int) -> set[str] | None:
+        if block not in weight_blocks:
+            return None
+        return {v for v, (_vu, row) in store.load_weights(netuid, block).items()
+                if row.get(uid, 0) > 0}
+
     for b in store.blocks(netuid, start, end):
         snap = store.load(netuid, b)
         if snap is None:
@@ -154,6 +165,10 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
                                 "validators": r.w_in_count or 0,
                                 "share": pool.share.get(r.uid, 0.0), "paid": pool.paid,
                                 "total": pool.total, "axon": r.axon is not None})
+            if ev.get("_sup0"):
+                now = supporters(b, r.uid)
+                if now is not None:
+                    ev["later"][-1]["kept"] = len(ev["_sup0"] & now) / len(ev["_sup0"])
         while hist and hist[0].block < b - keep:
             gone = hist.popleft().block
             maps.pop(gone, None)
@@ -198,6 +213,10 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
                     "context": [c.code for c in d.context],
                     "later": [], "gone_at": None,
                 }
+                ref = next((s.block for s in base if s.block in weight_blocks), None)
+                sup0 = supporters(ref, n.uid) if ref is not None else None
+                if sup0:
+                    ev["_sup0"] = sup0
                 events.append(ev)
                 open_events.append(ev)
         hist.append(snap)
@@ -211,6 +230,10 @@ def evaluate(store: Store, netuid: int, start: int | None = None, end: int | Non
         ev["verdict"] = verdict(ev["answer"], ev["before"], ev["later"]) if ev["answer"] \
             else None
         ev["later_snapshots"] = len(ev["later"])
+        sup0 = ev.pop("_sup0", None)
+        kept = [x["kept"] for x in ev["later"] if "kept" in x]
+        ev["shadow_validators"] = ({"before": len(sup0), "kept_median": round(
+            statistics.median(kept), 3)} if sup0 and len(kept) >= MIN_LATER else None)
     done = [e for e in events if e["window_complete"]]
     return {"netuid": netuid, "events": done, "pending": len(events) - len(done),
             "skipped": dict(skipped), "summary": summarise(done)}
@@ -247,6 +270,23 @@ def grouped(events: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def _shadow(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many of the validators that weighted the miner before the drop still did
+    afterwards, by hotkey. A shadow figure: it changes no verdict. For "other miners
+    score higher" a held count with kept under half means the validators changed."""
+    out: dict[str, Any] = {}
+    for c in ("validators_stopped", "share_fell"):
+        rows = [e for e in events if e["answer"] == c and e.get("shadow_validators")]
+        k = [e["shadow_validators"]["kept_median"] for e in rows]
+        out[c] = {"with_data": len(rows), "kept_80_or_more": sum(x >= 0.8 for x in k),
+                  "kept_50_to_80": sum(0.5 <= x < 0.8 for x in k),
+                  "kept_under_50": sum(x < 0.5 for x in k),
+                  "confirmed_but_kept_under_50": sum(
+                      e["shadow_validators"]["kept_median"] < 0.5 and e["verdict"] == "holds"
+                      for e in rows)}
+    return out
+
+
 def summarise(events: list[dict[str, Any]]) -> dict[str, Any]:
     per = {c: {v: 0 for v in VERDICTS} | {"named": 0} for c in CLASSES}
     for e in events:
@@ -270,6 +310,7 @@ def summarise(events: list[dict[str, Any]]) -> dict[str, Any]:
         "per_cause_grouped": grouped(events),
         "context_emission_concentrated": sum("EMISSION_CONCENTRATED" in e.get("context", [])
                                              for e in events),
+        "shadow_validator_identity": _shadow(events),
         "future_hours": FUTURE_HOURS,
         "rca_version": RCA_VERSION,
         "thresholds": RCA_THRESHOLDS,
