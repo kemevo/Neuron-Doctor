@@ -28,8 +28,12 @@ Read from the chain (head 9,808,074 and archive):
 
 `MinerBurned` is written at the last epoch, our share at the snapshot, which
 explains the half-point differences. The diagnosis wording was changed from
-"the subnet owner's key took all miner emission" to "all miner emission was
-burned at this block" (commit `dfc8799`). Verdicts do not read the wording, and
+"the subnet owner's key took all miner emission" first to "all miner emission
+was burned at this block" (commit `dfc8799`) and then, after a second review, to
+"all miner incentive went to the subnet owner's UIDs", with the explanation
+that the chain burns or recycles it by the subnet's `RecycleOrBurn`: the
+snapshot does not carry that setting, and incentive describes the latest epoch,
+not one block. Verdicts do not read the wording, and
 `RCA_VERSION` and thresholds are unchanged.
 
 ## 2. Validator identity, not only count
@@ -87,3 +91,40 @@ inconclusive, 137 with no cause named. Version 1: 341 confirmed, 305
 contradicted, 155 inconclusive, 137 with no cause named. The Accuracy page
 shows all four counts and no accuracy percentage. The rules were adjusted on
 these drops, so only the prospective check is independent.
+
+## Second review (26 December, evening)
+
+**RecycleOrBurn on all 8 subnets**, read at the head on 26 Dec: Burn on 13, 32,
+44, 61, 80, 101, 102 and 114. `MinerBurned`: subnet 13 0.707, subnet 80 0.500,
+subnet 102 0.250, the others 0.
+
+**The 7.6% spread on subnet 101** (block 9,749,985): 24 of 242 UIDs differ from
+the median by more than 2%, by up to 32%. All of them have very small incentive
+(3 to 18 steps of 1/65535) and registered in the previous few hours, so the
+difference is the rounding of a u16 incentive, not a different pay rate. The
+median is not moved by them.
+
+**Subnet 61 at block 9,700,344, 116 against 131 + 25.** The two figures come
+from different reference points. The diagnosis compares with the median of a
+day-before window (blocks 9,691,944 to 9,693,144). In that window the number of
+paid miners went from 116 to 139-140 at about block 9,692,744, and the median
+of the window is 116 because 8 of its 13 snapshots came before the jump. The
+research used the last snapshot of the window (140 paid), and at the drop 25
+more started earning (156). So the paid count went from 116 to 156 in two
+steps within a day.
+
+- Against the last snapshot before the drop, the 102 dropped miners went from
+  76.0% to 65.1% of the pool (−14%), the other 29 continuing miners from 21.5%
+  to 19.7% (−8%); 2 continuing miners gained.
+- Against the day-before median, each of the 102 kept 69.8% of its share. If the
+  pool were split equally, 116 to 156 paid miners would leave 74.4% (−25.6%).
+- So more miners being paid explains most of the drop, and the 102 lost
+  somewhat more than the other continuing miners in the last step. The near
+  identical 69.8% for all 102 fits a subnet that splits its pool nearly equally
+  among a group of miners. This stays a case study, not a rule.
+
+**The 939th drop** is subnet 61, block 9,804,184, UID 104, collected 26 Dec
+03:11 UTC, before the v3 freeze (start block 9,807,514 on subnet 61). Its 12
+hours ended after 14:28 UTC, so it entered the development table at the 17:24
+run. It is not part of the prospective check, which counts only drops at blocks
+after the start blocks; that check reports separately on 31 December.

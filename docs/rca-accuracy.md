@@ -59,13 +59,17 @@ miner's share of it.
   owner share: subnet 13 about 0.71, subnet 102 0.25, subnet 32 1.0 from block
   9,763,316. On subnet 32 all of the incentive went to the owner's UIDs for 32
   snapshots, so every other miner earned nothing at once, and the diagnosis
-  says that all miner emission was burned at that block. It says nothing about
-  the owner being paid, because the owner is not.
+  says that all miner incentive went to the owner's UIDs, which the chain burns
+  or recycles by the subnet's setting. It says nothing about the owner being
+  paid, because the owner is not.
 - **The miner pool is derived from chain data**, not read as one value: the
   pay per epoch for miners is emission / incentive, median, over UIDs that earn
   incentive and no dividends, times the part of incentive that is not burned.
-  Across those UIDs the value agrees to within about 1% (worst 7.6% in one
-  sample on subnet 101), because it is the same pay split by incentive. On
+  Across those UIDs the median spread is 0.1% to 0.7%; the 5th to 95th
+  percentile stayed within 1.4% on subnets 13, 32 and 61 and reached 7.6% on
+  subnet 101, where newly registered UIDs with very small incentive differ by up
+  to 32% because incentive is stored in steps of 1/65535. The median is not
+  moved by them, but it is a derived figure, not a chain total. On
   subnet 102 only 3 or 4 UIDs qualify. Shares and HHI are among the miners
   that are paid.
 - **Emission concentration** (top-10 share up 10 points or more and normalised

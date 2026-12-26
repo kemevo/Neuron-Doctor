@@ -106,7 +106,8 @@ class MinerPool:
     from block 9,763,316; the chain's own MinerBurned value matches ``owner_share``
     to within a point. ``total`` is the pay per epoch in rao that goes to the other
     miners, derived from chain data: emission / incentive, median, over UIDs that
-    earn incentive and no dividends (these agree to within about 1%), times the
+    earn incentive and no dividends (median spread under 1%; UIDs with very small
+    incentive differ more, because incentive is stored in steps of 1/65535), times the
     part of incentive that is not burned. It is None when no such UID exists, so
     the total cannot be read; 0 when only the owner's UIDs earn incentive.
     """
@@ -293,12 +294,13 @@ def diagnose(
         by_owner = (pool.owner_share or 0) > 0.99
         causes.append(Cause(
             "SUBNET_WIDE_DROP",
-            "All miner emission was burned at this block" if by_owner
-            else "The subnet paid no miner emission at this block",
-            ("At this snapshot all of the subnet's incentive went to the subnet owner's "
-             "UIDs, which the chain does not pay: it burns that emission (or recycles it, "
-             "depending on the subnet's setting). Every other miner earned nothing at "
-             "once. This is the subnet, not this miner.") if by_owner else
+            "All miner incentive went to the subnet owner's UIDs" if by_owner
+            else "The subnet paid no miner emission at this snapshot",
+            ("In the subnet's latest epoch at this snapshot, all of the incentive went to "
+             "the subnet owner's UIDs. The chain does not pay those UIDs: it burns that "
+             "emission or recycles it, depending on the subnet's RecycleOrBurn setting. "
+             "Every other miner earned nothing at once. This is the subnet, not this "
+             "miner.") if by_owner else
             ("No miner earned incentive at this snapshot, so every miner's emission fell "
              "together. This is the subnet, not this miner."),
             "Nothing to fix on your side; watch the subnet's announcements and the next "
@@ -315,7 +317,7 @@ def diagnose(
                        round(share0, 6))]
         own0 = subnet_info["owner_share_before"]
         if pool.owner_share is not None and own0 is not None and pool.owner_share - own0 >= 0.05:
-            ev.append(Evidence("share of incentive burned (sent to the owner's UIDs)", snap.block,
+            ev.append(Evidence("share of incentive sent to the owner's UIDs (burned or recycled)", snap.block,
                                round(pool.owner_share, 3), round(own0, 3)))
         if held:
             causes.append(Cause(
