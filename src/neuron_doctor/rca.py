@@ -25,7 +25,7 @@ CHANGE_WINDOW_HOURS = 24.0
 # Root cause rules, version 2 (26 Dec 2026). The subnet-wide cause is judged from
 # the subnet's total miner emission and this miner's share of it, never from the
 # median miner alone (a median falls when emission concentrates on a few miners).
-RCA_VERSION = "2026-12-26.v2"
+RCA_VERSION = "2026-12-26.v3"
 RCA_THRESHOLDS = {
     "own_drop_pct": -20.0,        # a drop worth explaining
     "total_drop_pct": -20.0,      # the subnet's total miner emission fell this much
@@ -94,13 +94,19 @@ class Cause:
 
 @dataclass
 class MinerPool:
-    """The subnet's miner emission at one snapshot.
+    """The subnet's miner emission at one snapshot, for the miners other than the
+    subnet owner.
 
     ``share`` is each UID's on-chain incentive: its share of what the subnet pays
-    miners, validators that also mine included. ``total`` is that pay per epoch
-    in rao, read from UIDs that earn incentive and no dividends (their emission is
-    all incentive): emission / incentive, median. It is None when no such UID
-    exists, so the total cannot be read; 0 when no UID earns incentive.
+    miners, validators that also mine included. UIDs of the subnet owner's coldkey
+    are left out of the pool, because an owner that takes miner emission for its
+    own key (on subnet 13 at nearly every snapshot, on subnet 32 for 32 snapshots
+    from block 9,763,316) takes it from every other miner at once; their share is
+    of the whole subnet. ``total`` is the pay per epoch in rao that goes to the
+    other miners: emission / incentive, median, over UIDs that earn incentive and
+    no dividends, times the part of incentive not taken by the owner. It is None
+    when no such UID exists, so the total cannot be read; 0 when nobody but the
+    owner earns incentive.
     """
 
     total: float | None
@@ -109,23 +115,37 @@ class MinerPool:
     top10: float | None
     hhi: float | None
     hhi_norm: float | None
+    owner_share: float | None = None
+
+
+def _owner_uids(snap: SubnetSnapshot) -> set[int]:
+    return {n.uid for n in snap.neurons
+            if (snap.owner_coldkey and n.coldkey == snap.owner_coldkey)
+            or (snap.owner_hotkey and n.hotkey == snap.owner_hotkey)}
 
 
 def miner_pool(snap: SubnetSnapshot) -> MinerPool:
     inc = {n.uid: float(n.incentive) for n in snap.neurons}
     s = sum(inc.values())
     if s <= 0:
-        return MinerPool(0.0 if snap.neurons else None, {u: 0.0 for u in inc}, 0, None, None, None)
-    share = {u: v / s for u, v in inc.items()}
+        return MinerPool(0.0 if snap.neurons else None, {u: 0.0 for u in inc}, 0, None, None,
+                         None, None)
+    owners = _owner_uids(snap)
+    owner_share = sum(inc[u] for u in owners) / s
+    others = sum(v for u, v in inc.items() if u not in owners)
+    share = {u: (v / s if u in owners else (v / others if others > 0 else 0.0))
+             for u, v in inc.items()}
     pure = [n.emission_rao / n.incentive for n in snap.neurons
             if n.incentive > 0 and n.dividends == 0]
-    total = statistics.median(pure) if pure else None
-    top = sorted(share.values(), reverse=True)
+    total = statistics.median(pure) * (1 - owner_share) if pure else None
+    if others <= 0:
+        return MinerPool(0.0, share, 0, None, None, None, owner_share)
+    top = sorted((v for u, v in share.items() if u not in owners), reverse=True)
     hhi = sum(x * x for x in top)
-    size = max(len(top), snap.max_uids or 0)
+    size = max(len(top), (snap.max_uids or 0) - len(owners))
     norm = (hhi - 1 / size) / (1 - 1 / size) if size > 1 else 1.0
-    return MinerPool(total, share, sum(1 for v in inc.values() if v > 0), sum(top[:10]), hhi,
-                     max(norm, 0.0))
+    return MinerPool(total, share, sum(1 for v in top if v > 0), sum(top[:10]), hhi,
+                     max(norm, 0.0), owner_share)
 
 
 def _median(values):
@@ -252,6 +272,8 @@ def diagnose(
         "top10_share": pool.top10, "top10_share_before": _median(p.top10 for _b, p in base_pools),
         "hhi_norm": pool.hhi_norm, "hhi_norm_before": _median(p.hhi_norm for _b, p in base_pools),
         "paid_miners": pool.paid, "paid_miners_before": _median(p.paid for _b, p in base_pools),
+        "owner_share": pool.owner_share,
+        "owner_share_before": _median(p.owner_share for _b, p in base_pools),
     }
     dropped = own_change is not None and own_change < t["own_drop_pct"]
     if dropped and (pool.total is None or not total0 or share0 is None):
@@ -266,11 +288,16 @@ def diagnose(
                       base_snaps[-1].block if base_snaps else snap.block, total0)],
         ))
     elif dropped and pool.total == 0:
+        by_owner = (pool.owner_share or 0) > 0.99
         causes.append(Cause(
             "SUBNET_WIDE_DROP",
-            "The subnet paid no miner emission at this block",
-            "No miner earned incentive at this snapshot, so every miner's emission fell "
-            "together. This is the subnet, not this miner.",
+            "The subnet owner's key took all miner emission at this block" if by_owner
+            else "The subnet paid no miner emission at this block",
+            ("All of the subnet's incentive went to the subnet owner's own key at this "
+             "snapshot, so every other miner's emission fell together. This is the subnet, "
+             "not this miner.") if by_owner else
+            ("No miner earned incentive at this snapshot, so every miner's emission fell "
+             "together. This is the subnet, not this miner."),
             "Nothing to fix on your side; watch the subnet's announcements and the next "
             "snapshots.",
             [Evidence("own emission change %", snap.block, round(own_change, 1)),
@@ -283,6 +310,10 @@ def diagnose(
                        round(subnet_change, 1)),
               Evidence("share of miner emission", snap.block, round(share_now or 0, 6),
                        round(share0, 6))]
+        own0 = subnet_info["owner_share_before"]
+        if pool.owner_share is not None and own0 is not None and pool.owner_share - own0 >= 0.05:
+            ev.append(Evidence("share of incentive taken by the subnet owner's key", snap.block,
+                               round(pool.owner_share, 3), round(own0, 3)))
         if held:
             causes.append(Cause(
                 "SUBNET_WIDE_DROP",

@@ -177,3 +177,29 @@ def test_eviction_replay_does_not_depend_on_root_cause_analysis(monkeypatch):
 
     monkeypatch.setattr(rca, "diagnose", broken)
     assert replay(snaps).summary() == before
+
+
+def test_owner_key_taking_all_miner_emission_is_subnet_wide():
+    """Subnet 32 at block 9,763,316: the owner's own UID got all of the incentive."""
+    snap, hist = _snaps({0: 1.0})
+    owner = snap.by_uid(0)
+    for s in [snap, *hist]:
+        s.owner_coldkey, s.owner_hotkey = owner.coldkey, owner.hotkey
+    pool = miner_pool(snap)
+    assert pool.total == 0 and pool.owner_share == 1.0 and pool.paid == 0
+    d = diagnose(snap, snap.by_uid(ME).hotkey, hist)
+    causes, _ = _codes(d)
+    assert causes[0] == "SUBNET_WIDE_DROP"
+    assert "owner" in d.causes[0].title
+    assert d.subnet["owner_share"] == 1.0
+
+
+def test_owner_share_is_left_out_of_the_other_miners_pool():
+    inc = _uniform({0: 31.0})  # the owner takes half; the other 31 split the rest
+    snap, hist = _snaps(inc)
+    owner = snap.by_uid(0)
+    snap.owner_coldkey = owner.coldkey
+    pool = miner_pool(snap)
+    assert abs(pool.owner_share - 0.5) < 1e-9
+    assert abs(pool.total - M * 0.5) < M * 1e-6
+    assert abs(pool.share[ME] - 1 / 31) < 1e-9

@@ -32,7 +32,7 @@ moments only. Two things were wrong:
   contradicting the cause; it should have been "cannot tell" until the subnet
   paid miners again.
 
-Version 2 (`RCA_VERSION` in `rca.py`, thresholds in `RCA_THRESHOLDS`, both
+Version 2 and 3 (`RCA_VERSION` in `rca.py`, thresholds in `RCA_THRESHOLDS`, both
 written into every result) judges the subnet from three figures together: the
 miner's own emission change, the subnet's total miner pay per epoch, and the
 miner's share of it.
@@ -49,6 +49,15 @@ miner's share of it.
   whole subnet dropped**. Total down and the share fell: **the subnet dropped
   and the share fell too**, shown with the miner's own causes. Nobody paid: a
   subnet-wide drop, said in those words.
+- **The subnet owner's key** is left out of the miner pool (version 3, same
+  day). On subnet 32 at block 9,763,316 the owner's own UID got all of the
+  incentive for 32 snapshots, so every other miner lost everything at once:
+  the total for the other miners is 0, and the diagnosis says the owner's key
+  took the miner emission. On subnet 13 the owner's coldkey takes more than
+  half of the incentive at 1,289 of 1,293 snapshots, which version 2 read as
+  permanent concentration. The total for the other miners is the median pay
+  per epoch times the part of incentive the owner did not take, and shares and
+  HHI are among the other miners.
 - **Emission concentration** (top-10 share up 10 points or more and normalised
   HHI at least doubled, to 0.01 or more) is shown as context on the diagnosis,
   never as a cause: it happened alongside the drop and does not by itself show
@@ -79,7 +88,9 @@ independent samples.
 `neuron-doctor rca-prospective start` freezes the version and thresholds and
 each subnet's head block; `rca-prospective score` then checks only drops after
 those blocks, and refuses if the rules changed. It was started on 26 December
-2026 with version 2. A drop with no cause named is counted on its
+2026 at 15:55 UTC with version 3. A start with version 2 at 14:17 UTC was
+replaced before it scored any drop, when the owner's key was found on subnet 32;
+its manifest is kept as `manifest-v2-replaced.json`. A drop with no cause named is counted on its
 own. Drops whose 12 hours are not over yet are left out until they are.
 
 ## What it does and does not show
