@@ -212,26 +212,29 @@ each with its evidence and a confidence:
 
 ## How it differs from other tools
 
-Read from each project's public page and repository on 24 December 2026; none
-of their code was run, and their own claims are marked as such.
+Read from each project's public page and repository on 27 December 2026; none
+of their code was run, and their own claims are marked as such. "Not seen"
+means the public page and repository did not show it, not that it cannot exist.
 
-| | Neuron Doctor | Yuma Replay | bittensor-exporter | KappaTrace | Taostats Pro Mining |
-| --- | --- | --- | --- | --- | --- |
-| Why earnings dropped | ranked causes with on-chain evidence | re-runs the chain's consensus code (strongest here) | not its aim | splits the change into weight, stake and clipping | not documented |
-| Place in the eviction line | yes, with time left | yes, for miners earning nothing | not seen | not seen | "danger zone" list |
-| Warning before deregistration | yes, measured (above) | not seen | generic alert rules, no eviction estimate | not seen | not documented |
-| Accuracy measured on real evictions | yes, plus a frozen prospective test | its own test of causes on 49 drops | not seen | not seen | not documented |
-| Coverage | 8 subnets recorded, 5 measured; any hotkey on them | 74 subnets (its own claim) | any subnet, self-hosted | 4 ready examples | all subnets |
-| Install | live site, Docker, pip from source | one command | ready image, Kubernetes | repository | hosted, account |
-| For AI agents | read-only MCP server | not seen | not seen | not seen | not documented |
+| | Neuron Doctor | Preflight (Prune Radar) | Yuma Replay | Epochdiff | bittensor-exporter | Taostats Pro Mining |
+| --- | --- | --- | --- | --- | --- | --- |
+| Eviction risk | place in the line and hours left | 1- and 7-day eviction probability per UID | for miners earning nothing | not seen | eviction order | "danger zone" list |
+| Warning before deregistration | Telegram and web, hours ahead | alert when the 7-day risk passes 50% | not seen | not seen | generic alert rules | not documented |
+| Accuracy measured | 15-day replay and a frozen prospective test that logs each warning before the outcome | held-out AUC 0.939 (1 day), 0.926 (7 days) (its own claim) | its own test of causes on 49 drops | matches the chain on 142 subnets (its own claim) | not seen | not documented |
+| Why earnings dropped | ranked causes with on-chain evidence | not its aim | re-runs the chain's consensus code | splits a drop by named validators | not its aim | not documented |
+| Coverage | 8 subnets recorded, 5 measured | all subnets | 136 subnets in its drop list | any subnet, command line | any subnet, self-hosted | all subnets |
+| Install | live site, Docker, pip from source | hosted site, Telegram | one command | command line | ready image, Kubernetes | hosted, account |
+| For AI agents | read-only MCP server | MCP server | not seen | not seen | not seen | not documented |
 
-"Not seen" means the public page and repository did not show it, not that it
-cannot exist.
+KappaTrace (splits a change into weight, stake and clipping, 8 ready examples)
+and UID Survival Radar (same question as ours: place in line, immunity, earnings
+needed; no alerts or accuracy measure) are close too.
 
-Where others are ahead: Yuma Replay proves a cause by recomputing consensus,
-bittensor-exporter ships far more metrics and alert rules, and both install in
-one command. Neuron Doctor's part is the warning before the eviction, measured
-against what really happened.
+Where others are ahead: Preflight covers every subnet and gives a probability;
+Yuma Replay and Epochdiff prove a cause by recomputing the chain's numbers;
+bittensor-exporter ships far more metrics and alert rules and installs in one
+command. Neuron Doctor's part is the warning hours before the eviction, logged
+before the outcome and scored afterwards.
 
 ## Development
 

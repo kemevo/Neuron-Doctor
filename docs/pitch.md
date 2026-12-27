@@ -28,12 +28,16 @@ subnet Discords and the free live site, which needs no install. Teams that run
 many hotkeys self-host the Docker image with Telegram alerts. Next: on-demand
 checks for any subnet and a published package.
 
-## What makes it different (261 characters)
+## What makes it different (262 characters)
 
-It is the only tool we found that measures its own eviction warnings against
-what really happened: a 15-day replay plus a frozen prospective test that logs
-each warning when it is made. The numbers, including the weak subnet 13, are
-public on the accuracy page.
+Others rank eviction risk too. Neuron Doctor warns hours ahead and logs each
+warning before the outcome, under rules frozen on 23 Dec: 93% of 1,164
+evictions warned, a median 1.7 hours ahead. The numbers, weak subnet 13
+included, are public on the accuracy page.
+
+(Figures from the live prospective test on 27 December 2026; update them before
+submitting. Preflight covers every subnet with 1- and 7-day probabilities and
+publishes held-out accuracy, so no "only tool" claim is made.)
 
 ## HackQuest project page: suggested updates
 
