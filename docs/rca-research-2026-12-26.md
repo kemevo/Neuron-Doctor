@@ -134,3 +134,12 @@ steps within a day.
 hours ended after 14:28 UTC, so it entered the development table at the 17:24
 run. It is not part of the prospective check, which counts only drops at blocks
 after the start blocks; that check reports separately on 31 December.
+
+## A cross-check of the miner pool (27 December)
+
+Before the burn, the derived pool comes to 147.6 to 148.6 alpha per epoch on
+subnets 13, 32, 61, 101 and 102 (tempo 360), that is 0.410 to 0.413 alpha per
+block. That fits the commonly described dTAO split, where miners get 41% of
+the alpha emitted to a subnet's participants at 1 alpha per block. The split
+itself has not been checked in the chain code here, so this supports the
+derived figure without proving it.
