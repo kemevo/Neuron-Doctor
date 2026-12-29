@@ -165,6 +165,9 @@ class Monitor:
                 continue
             start = snap.block - int(DAILY_SECONDS / BLOCK_SECONDS) * 2
             history = self.store.sample(t.netuid, start, snap.block, SAMPLE_BLOCKS)
+            if snap.by_hotkey(t.hotkey) is None:
+                # The same last-seen and gone-by blocks as the eviction alert.
+                history = self.store.with_last_seen(t.netuid, t.hotkey, snap.block, history)
             d = diagnose(snap, t.hotkey, history, role=t.role)
             rank = d.health.metrics.get("eviction_rank")
             lines.append(

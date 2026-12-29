@@ -122,6 +122,11 @@ def test_an_evicted_target_is_called_evicted_without_a_health_line(tmp_path):
         seen = max(b for b in blocks if st.load(sim.netuid, b).by_hotkey(hk) is not None)
         nxt = min(b for b in blocks if b > seen)
     assert d["headline"] == f"Evicted: last seen registered at block {seen}, gone by block {nxt}"
+    # The alert and the daily report give the same block range (the daily report
+    # used to give the sampled blocks, up to ~600 blocks wider).
+    exact = f"last seen registered at block {seen}, gone by block {nxt}"
+    assert exact in msg
+    assert exact in mon.daily_report()
 
 
 def test_preliminary_warnings_reach_telegram_only_when_asked(tmp_path):

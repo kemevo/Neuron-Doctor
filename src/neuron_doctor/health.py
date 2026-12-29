@@ -206,6 +206,8 @@ def check(
         hours_left = risk.immunity_blocks_left * BLOCK_SECONDS / 3600
         if hours_left <= EVICTION_WARN_HOURS:
             rank_end, cands = rank_when_immunity_ends(snap, n.uid)
+            metrics["rank_when_immunity_ends"] = rank_end
+            metrics["candidates_when_immunity_ends"] = cands
             limit = max(EVICTION_WARN_RANK, int(cands * EVICTION_WARN_FRACTION))
             if rank_end is not None and rank_end <= limit:
                 findings.append(

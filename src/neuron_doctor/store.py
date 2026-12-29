@@ -327,6 +327,23 @@ class Store:
             (netuid, seen)).fetchone()[0]
         return seen, nxt
 
+    def with_last_seen(
+        self, netuid: int, hotkey: str, at_or_before: int, history: list[SubnetSnapshot]
+    ) -> list[SubnetSnapshot]:
+        """``history`` plus the exact last snapshot ``hotkey`` was seen in and the one after.
+
+        Sampled history is coarse (one snapshot per ~2 h), so without these "last seen"
+        and "gone by" for an evicted hotkey would be the sampled blocks, hundreds of
+        blocks apart, and differ from the alert, which compares adjacent snapshots.
+        """
+        seen = self.last_seen(netuid, hotkey, at_or_before)
+        if seen is None:
+            return history
+        have = {s.block for s in history}
+        extra = [s for b in seen if b is not None and b not in have
+                 for s in [self.load(netuid, b)] if s is not None]
+        return sorted(list(history) + extra, key=lambda s: s.block)
+
     def latest_block(self, netuid: int) -> int | None:
         return self._conn.execute(
             "SELECT MAX(block) FROM snapshots WHERE netuid = ?", (netuid,)

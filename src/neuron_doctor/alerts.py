@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .health import CRITICAL, INFO, Finding, HealthReport
-from .models import SubnetSnapshot
+from .models import BLOCK_SECONDS, SubnetSnapshot
 
 SUBNET_WIDE_CODES = {"ZERO_INCENTIVE", "LOW_INCENTIVE", "NO_VALIDATOR_WEIGHTS"}
 SUBNET_WIDE_FRACTION = 0.5
@@ -52,6 +52,36 @@ def _immunity_close(report: HealthReport) -> tuple[str, str]:
         where = f" (number {rank}" + (f" of {cands}" if cands else "") + " in line"
         where += f", about {eta:.1f} h at the recent registration rate)" if eta else ")"
     return CLOSE_TITLES["IMMUNITY_ENDING"] + where, "warn"
+
+
+def _eviction_close(report: HealthReport, last: Finding) -> str:
+    """Title when the eviction warning closes.
+
+    A neuron still in its immunity period is not "now immune": it was immune all
+    along and its warning was about where it lands once immunity ends. Say that
+    place and the time left. Immunity that grew since the last warning means the
+    hotkey registered again.
+    """
+    m = report.metrics or {}
+    rank = m.get("eviction_rank")
+    if rank:
+        return f"No longer close to eviction (now number {rank} in line)"
+    left = m.get("immunity_blocks_left") or 0
+    if left <= 0:
+        return "No longer close to eviction (not in the eviction line)"
+    seconds = left * BLOCK_SECONDS
+    when = (f"about {seconds / 3600:.1f} h" if seconds >= 3600
+            else f"about {max(1, round(seconds / 60))} min")
+    before = (last.evidence or {}).get("immunity_blocks_left")
+    if before is None or left > before:
+        return f"No longer close to eviction (registered again, immune for {when})"
+    end, cands = m.get("rank_when_immunity_ends"), m.get("candidates_when_immunity_ends")
+    if end:
+        where = f"it would be number {end}" + (f" of {cands}" if cands else "") + " in line"
+    else:
+        where = "it would not be in the eviction line"
+    return (f"No longer close to eviction when its immunity ends in {when} "
+            f"({where})")
 
 
 @dataclass
@@ -200,9 +230,7 @@ class AlertEngine:
                 title = CLOSE_TITLES.get(code, f"Resolved: {finding.title}")
                 severity = "info"
                 if code == "EVICTION_RISK":
-                    rank = report.metrics.get("eviction_rank")
-                    now = f"now number {rank} in line" if rank else "now immune"
-                    title = f"No longer close to eviction ({now})"
+                    title = _eviction_close(report, finding)
                 elif code == "IMMUNITY_ENDING":
                     title, severity = _immunity_close(report)
                 out.append(Alert("close", report.netuid, report.hotkey, code, severity,

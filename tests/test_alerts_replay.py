@@ -118,6 +118,37 @@ def test_eviction_close_message_says_where_the_hotkey_stands_now():
     assert closed[0].title == "No longer close to eviction (now number 14 in line)"
 
 
+def _immune_risk(block, left):
+    f = Finding("EVICTION_RISK", CRITICAL, "Immunity ends soon",
+                {"block": block, "immunity_blocks_left": left})
+    return HealthReport(61, "5hk", block, "miner", 0, [f], {"immunity_blocks_left": left})
+
+
+def test_eviction_close_for_an_immune_miner_is_not_called_now_immune():
+    # 29 Dec: a miner warned about where it lands when immunity ends started earning;
+    # the close said "now immune" though it had been immune all along.
+    eng = AlertEngine()
+    eng.evaluate(_immune_risk(1, 275), 0)
+    still = {"immunity_blocks_left": 174, "rank_when_immunity_ends": 51,
+             "candidates_when_immunity_ends": 240}
+    eng.evaluate(HealthReport(61, "5hk", 2, "miner", 0, [], dict(still)), 0)
+    still["immunity_blocks_left"] = 74
+    closed = eng.evaluate(HealthReport(61, "5hk", 3, "miner", 0, [], still), 0)
+    assert closed[0].title == ("No longer close to eviction when its immunity ends in "
+                               "about 15 min (it would be number 51 of 240 in line)")
+    assert "now immune" not in closed[0].title
+
+
+def test_eviction_close_after_registering_again():
+    eng = AlertEngine()
+    eng.evaluate(report(["EVICTION_RISK"], 1, CRITICAL), 0)  # ranked, not immune
+    fresh = {"immunity_blocks_left": 4800}
+    eng.evaluate(HealthReport(1, "5hk", 2, "miner", 0, [], dict(fresh)), 0)
+    closed = eng.evaluate(HealthReport(1, "5hk", 3, "miner", 0, [], fresh), 0)
+    assert closed[0].title == ("No longer close to eviction (registered again, "
+                               "immune for about 16.0 h)")
+
+
 def test_subnet_notice_does_not_flap_near_the_line():
     from neuron_doctor.alerts import subnet_wide_fractions
 
