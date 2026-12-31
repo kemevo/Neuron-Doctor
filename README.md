@@ -222,7 +222,7 @@ means the public page and repository did not show it, not that it cannot exist.
 | Warning before deregistration | Telegram and web, hours ahead | alert when the 7-day risk passes 50% | not seen | not seen | generic alert rules | not documented |
 | Accuracy measured | 15-day replay and a frozen prospective test that logs each warning before the outcome | held-out AUC 0.939 (1 day), 0.926 (7 days) (its own claim) | its own test of causes on 49 drops | matches the chain on 142 subnets (its own claim) | not seen | not documented |
 | Why earnings dropped | ranked causes with on-chain evidence | names the validators whose support moved it (`preflight why`) | re-runs the chain's consensus code | splits a drop by named validators | not its aim | not documented |
-| Coverage | 8 subnets recorded, 5 measured | all subnets | 136 subnets in its drop list | any subnet, command line | any subnet, self-hosted | all subnets |
+| Coverage | 14 subnets recorded, 5 measured | all subnets | 136 subnets in its drop list | any subnet, command line | any subnet, self-hosted | all subnets |
 | Install | live site, Docker, pip from source | hosted site, Telegram | one command | command line | ready image, Kubernetes | hosted, account |
 | For AI agents | read-only MCP server | MCP server | not seen | not seen | not seen | not documented |
 

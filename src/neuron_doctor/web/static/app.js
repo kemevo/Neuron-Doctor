@@ -1317,7 +1317,9 @@ function chainBlock(c) {
       el("div", { class: "card" }, el("h3", {}, "1. The rule beside the chain's code"),
         el("p", { class: "small muted" }, "subtensor " + ref.function + " at commit " + ref.commit.slice(0, 10) + " (" + ref.repository + "). " +
           "Parameters read from the chain at block " + fmt.int(p.block) + " on all " + p.subnets.length + " subnets: MinNonImmuneUids " + p.MinNonImmuneUids +
-          ", ImmuneOwnerUidsLimit " + p.ImmuneOwnerUidsLimit + "."),
+          ", ImmuneOwnerUidsLimit " + p.ImmuneOwnerUidsLimit + "." +
+          (p.added ? " The " + p.added.subnets.length + " subnets added on 31 Dec (" + p.added.subnets.join(", ") + "), read at block " +
+            fmt.int(p.added.block) + ": MinNonImmuneUids " + p.added.MinNonImmuneUids + ", ImmuneOwnerUidsLimit " + p.added.ImmuneOwnerUidsLimit + "." : "")),
         el("ul", { class: "small" }, c.rule.rules.map((x) => el("li", {}, el("b", {}, x.aspect + ": "), x.chain + ". ", el("span", { class: "muted" }, x.status))))),
       el("div", { class: "card" }, el("h3", {}, "2. Every eviction recorded"),
         el("p", { class: "small muted" }, subs.length + " subnets, blocks " + fmt.int(first) + " to " + fmt.int(last) + ", " + fmt.int(o.snapshots) + " snapshots."),

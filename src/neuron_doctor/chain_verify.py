@@ -43,9 +43,12 @@ RULES = [
      "same since 26 Dec 2026 (was: the non-immune ones)"),
 ]
 
-# Read once from the chain at block 9801902 (25 Dec 2026) on the eight watched subnets.
+# Read once from the chain at block 9801902 (25 Dec 2026) on the eight watched subnets,
+# and at block 9816762 (27 Dec 2026) on the six added on 31 Dec: the same values.
 PARAMETERS = {"block": 9801902, "subnets": [13, 32, 44, 61, 80, 101, 102, 114],
-              "MinNonImmuneUids": 10, "ImmuneOwnerUidsLimit": 1}
+              "MinNonImmuneUids": 10, "ImmuneOwnerUidsLimit": 1,
+              "added": {"block": 9816762, "subnets": [24, 45, 68, 79, 120, 142],
+                        "MinNonImmuneUids": 10, "ImmuneOwnerUidsLimit": 1}}
 
 # UID changes that looked like evictions inside immunity on subnet 61; each was a
 # HotkeySwappedOnSubnet event at this block, read from an archive node on 25 Dec 2026.
