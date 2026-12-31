@@ -1172,6 +1172,68 @@ async function statusPage() {
     el("p", { class: "small faint mt" }, "Machine-readable: ", el("a", { href: "/api/health" }, "/api/health"), "."));
 }
 
+// ---------------------------------------------------------------- on demand
+// One live snapshot of a subnet the collector does not record. Shows only what
+// one snapshot supports and says what it cannot; recorded subnets point to the
+// regular pages (continuous monitoring).
+async function onDemandPage(netuid, hotkey) {
+  const nIn = el("input", { type: "number", min: "1", max: "1023", placeholder: "Subnet, e.g. 9", value: netuid || "", "aria-label": "Subnet number" });
+  const hIn = el("input", { type: "text", placeholder: "Hotkey (optional)", value: hotkey || "", "aria-label": "Hotkey", autocomplete: "off", spellcheck: "false" });
+  const msg = el("p", { class: "err small", role: "alert" });
+  const go = (e) => {
+    e.preventDefault();
+    const n = parseInt(nIn.value, 10), h = hIn.value.trim();
+    if (!(n > 0 && n < 1024)) { msg.textContent = "Enter a subnet number from 1 to 1023."; return; }
+    if (h && !SS58.test(h)) { msg.textContent = "That does not look like a public SS58 address."; return; }
+    location.hash = "#/ondemand/" + n + (h ? "/" + h : "");
+  };
+  const head = [
+    el("div", { class: "eyebrow" }, "On-demand diagnosis"),
+    el("h1", { class: "page" }, "Any other subnet, read live"),
+    el("p", { class: "lead" }, "One snapshot read from the chain when you ask: the eviction line and your place in it. " +
+      "Subnets the collector records (continuous monitoring) have history, alerts and accuracy figures; this view has none of those."),
+    el("form", { class: "search", onsubmit: go }, nIn, hIn, el("button", { type: "submit" }, "Read now →")), msg];
+  if (!netuid) {
+    put(app, ...head, el("p", { class: "small faint" }, "Each subnet is read at most once every 20 minutes and at most 20 new reads an hour in all, " +
+      "so the collector keeps the chain to itself when it runs. Nothing read here goes into the recorded history."));
+    return;
+  }
+  put(app, ...head, el("p", { class: "muted skeleton" }, "Reading subnet " + netuid + " from the chain…"));
+  let d;
+  try { d = await api("ondemand/" + encodeURIComponent(netuid) + (hotkey ? "?hotkey=" + encodeURIComponent(hotkey) : "")); }
+  catch (e) { put(app, ...head, el("div", { class: "card mt" }, el("b", {}, "No answer right now"), el("p", {}, String(e.message || e)))); return; }
+  if (d.mode === "Continuous monitoring") {
+    put(app, ...head, el("div", { class: "card mt" }, el("b", {}, "Continuous monitoring"), el("p", {}, d.message),
+      el("a", { class: "btn", href: d.page }, hotkey ? "Open the full diagnosis →" : "Open the subnet page →")));
+    return;
+  }
+  const s = d.subnet, h = d.hotkey;
+  const parts = [...head,
+    el("p", { class: "small" }, tag("On-demand diagnosis", "warn"), " Subnet " + d.netuid + (d.name ? " (" + d.name + ")" : "") + " at block " + fmt.int(d.block) +
+      ", read " + fmt.ago(d.age_minutes) + (d.from_cache ? " (the same snapshot as an earlier question)" : "") + ". " + d.coverage + "."),
+    el("div", { class: "grid g4" }, kpi(fmt.int(s.eviction_candidates), "in the eviction line"), kpi(fmt.int(s.immune), "immune now"),
+      kpi(fmt.int(s.miners_with_zero_incentive), "miners with zero incentive", s.miners_with_zero_incentive ? "warn" : ""), kpi(s.full ? "full" : "not full", fmt.int(s.neurons) + " neurons"))];
+  if (h && !h.registered) parts.push(el("div", { class: "card mt" }, el("b", {}, fmt.short(h.hotkey)), el("p", {}, h.note)));
+  else if (h) {
+    const where = h.place_in_line ? "Number " + h.place_in_line + " of " + h.eviction_candidates + " in the eviction line now."
+      : h.immunity_blocks_left > 0 ? "Immune for about " + h.immunity_hours_left + " h" + (h.place_when_immunity_ends ? "; then it would be number " + h.place_when_immunity_ends +
+        " of " + h.candidates_when_immunity_ends + " in line if emissions stayed as they are." : ".")
+      : h.owner_protected ? "Protected as one of the subnet owner's UIDs." : "Not in the eviction line.";
+    parts.push(el("div", { class: "card mt" }, el("h3", {}, "UID " + h.uid + " · " + fmt.short(h.hotkey)), el("p", {}, where),
+      el("p", { class: "small muted" }, "Incentive " + fmt.n(h.incentive, 4) + " · emission " + fmt.n(h.emission_alpha, 4) + " alpha · " +
+        (has(h.validators_weighting) ? h.validators_weighting + " validators weighting it" : "validator weights not read")),
+      h.findings.length ? el("ul", { class: "small" }, h.findings.map((f) => el("li", {}, tag(f.severity, f.severity === "critical" ? "critical" : f.severity === "warn" ? "warn" : ""), " ", f.title))) : null));
+  }
+  parts.push(el("h2", {}, "Next in line"),
+    el("div", { class: "scroll" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Place", "UID", "Hotkey", "Emission (alpha)", "Registered"].map((t, k) => el("th", { class: k > 2 ? "num" : "" }, t)))),
+      el("tbody", {}, d.line.map((r) => el("tr", {}, el("td", {}, r.place), el("td", {}, r.uid), el("td", {}, fmt.short(r.hotkey)),
+        el("td", { class: "num" }, fmt.n(r.emission_alpha, 4)), el("td", { class: "num" }, r.registered_days_ago + " days ago")))))),
+    el("p", { class: "small muted mt" }, "Not shown from one snapshot: " + d.not_shown.join("; ") + "."),
+    el("p", { class: "small faint" }, "Machine-readable: ", el("a", { href: "/api/ondemand/" + d.netuid + (hotkey ? "?hotkey=" + encodeURIComponent(hotkey) : "") }, "/api/ondemand/" + d.netuid), "."));
+  put(app, ...parts);
+}
+
 // ---------------------------------------------------------------- explore
 // Every feature with a real example, opened in the existing views. Nothing here
 // computes anything new: the examples come from /api/explore.
@@ -1235,6 +1297,8 @@ function renderExplore(ex, subs, acc, loading) {
       card("Coldkey portfolio", "How are all my miners doing?", "Every hotkey a coldkey owns on the recorded subnets, most at risk first.",
         ex.coldkey ? "#/portfolio/" + ex.coldkey.coldkey : null, ex.coldkey ? where(ex.coldkey, ex.coldkey.hotkeys_here + " hotkeys") : null),
       card("Data freshness", "Is the data up to date?", "When each subnet was last read, and any gaps.", "#/status", subs.length ? subs.length + " subnets recorded" : null),
+      card("Any other subnet", "Is my miner on another subnet at risk?", "One live read of a subnet the collector does not record: the eviction line and your place in it. No history, alerts or accuracy figures.",
+        "#/ondemand", "on-demand diagnosis"),
       el("div", { class: "card feature" }, el("b", {}, "Subnet pages"), el("i", {}, "Who is next in line on a subnet?"),
         el("span", { class: "muted small" }, "Eviction line, registrations by hour, early and confirmed warnings. Subnets without an accuracy report are marked."),
         el("div", { class: "row" }, subs.map((x) => el("a", { class: "chip", href: "#/subnet/" + x.netuid,
@@ -1829,6 +1893,7 @@ function route() {
   if (parts[0] === "integrations") return integrations();
   if (parts[0] === "api") return apiRef();
   if (parts[0] === "status") return statusPage();
+  if (parts[0] === "ondemand") return onDemandPage(parts[1], parts[2]);
   if (parts[0] === "address" && parts[1]) return address(parts[1]);
   if (parts[0] === "portfolio" && parts[1]) return portfolioPage(parts[1]);
   return home();

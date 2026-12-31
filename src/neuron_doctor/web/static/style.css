@@ -133,6 +133,7 @@ a.chip:hover { border-color: var(--accent); text-decoration: none; }
 .search input { flex: 1 1 360px; min-width: 0; padding: 13px 14px; font: 14px var(--mono); border: 1px solid var(--line-2);
   border-radius: 10px; background: var(--surface); color: var(--fg); }
 .search input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.search input[type=number] { flex: 0 1 150px; }
 .examples { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0 0; }
 .examples a.chip { padding: 7px 12px; }
 .teaser { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px; align-items: center; }

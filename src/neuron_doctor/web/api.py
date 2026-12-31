@@ -100,6 +100,7 @@ def create_app(
     prospective_path: str | None = None,
     per_minute: int = 60,
     warm_examples: bool = False,
+    ondemand=None,
 ):
     from fastapi import FastAPI, HTTPException, Request
     from fastapi.responses import (
@@ -441,6 +442,34 @@ def create_app(
         if not path or not Path(path).exists():
             raise HTTPException(404, f"no {what} published yet")
         return json.loads(Path(path).read_text(encoding="utf-8"))
+
+    @app.get("/api/ondemand/{netuid}")
+    def on_demand(netuid: int, hotkey: str | None = None, top: int = 10) -> Any:
+        """On-demand diagnosis: one live snapshot of a subnet the collector does not
+        record (the eviction line, and the hotkey's place in it). A recorded subnet
+        answers with ``mode`` "Continuous monitoring" and where its full diagnosis is.
+        At most 20 new chain reads an hour, each subnet cached for 20 minutes; a 503
+        with Retry-After means no new read is possible now."""
+        from ..ondemand import Busy
+
+        if ondemand is None:
+            raise HTTPException(404, "on-demand diagnosis is not turned on for this server")
+        try:
+            out = ondemand.diagnose(netuid, hotkey, min(max(top, 1), 50))
+        except Busy as b:
+            return JSONResponse({"detail": f"No new chain read now: {b.reason}.",
+                                 "retry_after_seconds": b.retry_after},
+                                status_code=503, headers={"Retry-After": str(b.retry_after)})
+        if "error" in out:
+            raise HTTPException(out.get("status", 404), out["error"])
+        return out
+
+    @app.get("/api/ondemand-stats")
+    def on_demand_stats() -> dict:
+        """Anonymous counts of on-demand questions per subnet (no hotkeys or addresses)."""
+        if ondemand is None:
+            raise HTTPException(404, "on-demand diagnosis is not turned on for this server")
+        return ondemand.stats()
 
     @app.get("/api/accuracy")
     def accuracy() -> Any:

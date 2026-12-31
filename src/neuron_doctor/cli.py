@@ -960,6 +960,51 @@ def rca_prospective_cmd(
     console.print(f"{len(events)} drops after the start blocks; wrote {folder / 'score.json'}")
 
 
+@app.command("ondemand")
+def ondemand_cmd(
+    netuid: int = typer.Argument(..., help="Any subnet, recorded or not."),
+    hotkey: str = typer.Option(None, help="A hotkey to place in the eviction line."),
+    network: str = typer.Option("finney"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output."),
+) -> None:
+    """On-demand diagnosis: one live snapshot of a subnet, read from the chain now.
+
+    Unlike continuous monitoring (the collector), there is no history: no time
+    until eviction, no changes over time or causes, no alerts or accuracy figures."""
+    from .chain import BittensorSource, ChainError
+    from .ondemand import describe
+
+    try:
+        snap = BittensorSource(network).snapshot(netuid, with_weights=True)
+    except ChainError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+    out = describe(snap, hotkey)
+    if as_json:
+        console.print_json(json.dumps(out))
+        return
+    s = out["subnet"]
+    console.print(f"[bold]{out['mode']}[/bold] · subnet {netuid} at block {out['block']} "
+                  f"({out['coverage']})")
+    console.print(f"{s['neurons']} neurons, {'full' if s['full'] else 'not full'}, "
+                  f"{s['eviction_candidates']} in the eviction line, {s['immune']} immune")
+    for row in out["line"][:5]:
+        console.print(f"  {row['place']}. uid {row['uid']}  {row['emission_alpha']:.4f} alpha")
+    h = out.get("hotkey")
+    if h and not h["registered"]:
+        console.print(h["note"])
+    elif h:
+        where = (f"number {h['place_in_line']} of {h['eviction_candidates']} in line"
+                 if h["place_in_line"] else
+                 f"immune for {h['immunity_hours_left']} h"
+                 + (f", then number {h['place_when_immunity_ends']} in line"
+                    if h.get("place_when_immunity_ends") else ""))
+        console.print(f"uid {h['uid']}: {where}")
+        for f in h["findings"]:
+            console.print(f"  [{f['severity']}] {f['title']}")
+    console.print("Not shown from one snapshot: " + "; ".join(out["not_shown"]))
+
+
 @app.command("web")
 def web_cmd(
     db: Path = typer.Option("data/neuron-doctor.sqlite", help="Recorded data (read-only)."),
@@ -968,6 +1013,11 @@ def web_cmd(
     accuracy: Path = typer.Option(None, help="Replay results JSON for the accuracy page."),
     replay: Path = typer.Option(None, help="export-replay JSON for the replay page."),
     prospective: Path = typer.Option(None, help="Folder of the prospective log."),
+    ondemand: bool = typer.Option(False, help="Answer on-demand diagnosis of subnets the "
+                                  "collector does not record (live chain reads, limited)."),
+    heartbeat: Path = typer.Option(None, help="The collector's heartbeat file, so on-demand "
+                                   "reads keep out of its way."),
+    network: str = typer.Option("finney", help="Chain network for on-demand reads."),
 ) -> None:
     """Serve the read-only web app and JSON API."""
     import uvicorn
@@ -977,10 +1027,21 @@ def web_cmd(
     if not db.exists():
         console.print(f"[red]no database at {db}[/red]")
         raise typer.Exit(2)
+    od = None
+    if ondemand:
+        from .chain import BittensorSource
+        from .ondemand import OnDemand
+
+        def recorded() -> set[int]:
+            with Store(db, read_only=True) as s:
+                return set(s.netuids())
+
+        od = OnDemand(lambda: BittensorSource(network), recorded=recorded,
+                      heartbeat_path=str(heartbeat) if heartbeat else None)
     app_ = create_app(str(db), accuracy_path=str(accuracy) if accuracy else None,
                       replay_path=str(replay) if replay else None,
                       prospective_path=str(prospective) if prospective else None,
-                      warm_examples=True)
+                      warm_examples=True, ondemand=od)
     uvicorn.run(app_, host=host, port=port, proxy_headers=True, log_level="warning")
 
 

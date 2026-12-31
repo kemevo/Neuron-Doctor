@@ -39,6 +39,7 @@ Telegram before a deregistration, not after.
 | Diagnosis pinned to a block, with copyable link, Markdown and JSON | ✅ |
 | Prospective test: frozen rules log warnings as they happen ([docs/accuracy.md](docs/accuracy.md)) | ✅ running since 23 Dec 2026 |
 | Read-only MCP server and agent skill | ✅ ([docs/mcp.md](docs/mcp.md)) |
+| On-demand diagnosis of subnets the collector does not record: one live snapshot, the eviction line and a hotkey's place in it, no history (`/#/ondemand`, `/api/ondemand/{netuid}`, `neuron-doctor ondemand`, MCP `diagnose_any_subnet`) | ✅ since 31 Dec 2026 |
 
 ## Measured on real chain data
 
@@ -177,6 +178,23 @@ docker compose --profile dashboard up -d
 
 The collector reads each subnet every `interval_blocks` (default 100 blocks,
 about 20 minutes), pacing its requests to stay light on public RPC nodes.
+
+## Continuous monitoring and on-demand diagnosis
+
+Every answer says which of the two it is.
+
+- **Continuous monitoring**: the collector records the subnets in its config every
+  100 blocks. Alerts, the accuracy figures, the forward test and root cause analysis
+  come only from this data.
+- **On-demand diagnosis**: any other subnet, read once from the chain when someone
+  asks. It shows what one snapshot supports (the eviction line, a hotkey's place in
+  it, immunity left, incentive and validator weights now) and says what it cannot
+  (time until eviction, changes over time and their causes, alerts, accuracy). On
+  the public site each subnet is read at most once every 20 minutes, with at most 20
+  new chain reads an hour in all, one read per subnet at a time, and none while the
+  collector runs or just after it recorded a failed read. Nothing read on demand
+  goes into the recorded history, and the only statistics kept are anonymous counts
+  per subnet (`/api/ondemand-stats`).
 
 ## How eviction risk is computed
 

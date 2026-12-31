@@ -58,6 +58,17 @@ class _Local:
     def timeline(self, netuid, hotkey, days):
         return self._run(service.timeline, netuid, hotkey, days)
 
+    def ondemand(self, netuid, hotkey):
+        from .chain import BittensorSource
+        from .ondemand import OnDemand
+
+        if not hasattr(self, "_od"):
+            def recorded() -> set[int]:
+                with Store(self.db_path, read_only=True) as s:
+                    return set(s.netuids())
+            self._od = OnDemand(BittensorSource, recorded=recorded)
+        return self._od.diagnose(netuid, hotkey)
+
 
 class _Site:
     """A Neuron Doctor web API, such as the public site. Its X-Ray window is a day
@@ -86,6 +97,9 @@ class _Site:
 
     def timeline(self, netuid, hotkey, days):
         return self.r.timeline(netuid, hotkey)
+
+    def ondemand(self, netuid, hotkey):
+        return self.r.ondemand(netuid, hotkey)
 
 
 def build_server(db_path: str | None = None, api: str | None = None):
@@ -118,6 +132,15 @@ def build_server(db_path: str | None = None, api: str | None = None):
     def check_neuron(netuid: int, hotkey: str) -> dict:
         """Health score, findings with evidence, eviction risk and likely root causes."""
         return backend.diagnosis(netuid, hotkey)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False,
+                                             open_world_hint=True))
+    def diagnose_any_subnet(netuid: int, hotkey: str | None = None) -> dict:
+        """On-demand diagnosis of a subnet that is not recorded: one live snapshot with
+        the eviction line and the hotkey's place in it. No history, so no time until
+        eviction, causes, alerts or accuracy figures. Recorded subnets answer with mode
+        "Continuous monitoring": use check_neuron for those."""
+        return backend.ondemand(netuid, hotkey)
 
     @server.tool(annotations=read_only)
     def get_eviction_line(netuid: int, top: int = 10) -> dict:

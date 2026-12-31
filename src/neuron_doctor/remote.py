@@ -71,3 +71,6 @@ class Remote:
 
     def timeline(self, netuid: int, hotkey: str) -> dict:
         return self.get(f"/api/timeline/{int(netuid)}/{self._hk(hotkey)}")
+
+    def ondemand(self, netuid: int, hotkey: str | None = None) -> dict:
+        return self.get(f"/api/ondemand/{int(netuid)}", hotkey=hotkey)
