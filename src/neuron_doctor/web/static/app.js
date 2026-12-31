@@ -1210,7 +1210,7 @@ async function onDemandPage(netuid, hotkey) {
   const s = d.subnet, h = d.hotkey;
   const parts = [...head,
     el("p", { class: "small" }, tag("On-demand diagnosis", "warn"), " Subnet " + d.netuid + (d.name ? " (" + d.name + ")" : "") + " at block " + fmt.int(d.block) +
-      ", read " + fmt.ago(d.age_minutes) + (d.from_cache ? " (the same snapshot as an earlier question)" : "") + ". " + d.coverage + "."),
+      ", read " + fmt.ago(d.age_minutes) + (d.from_cache ? " (the same snapshot as an earlier question)" : "") + ". " + d.coverage.charAt(0).toUpperCase() + d.coverage.slice(1) + "."),
     el("div", { class: "grid g4" }, kpi(fmt.int(s.eviction_candidates), "in the eviction line"), kpi(fmt.int(s.immune), "immune now"),
       kpi(fmt.int(s.miners_with_zero_incentive), "miners with zero incentive", s.miners_with_zero_incentive ? "warn" : ""), kpi(s.full ? "full" : "not full", fmt.int(s.neurons) + " neurons"))];
   if (h && !h.registered) parts.push(el("div", { class: "card mt" }, el("b", {}, fmt.short(h.hotkey)), el("p", {}, h.note)));
