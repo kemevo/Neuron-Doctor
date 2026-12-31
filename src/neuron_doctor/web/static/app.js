@@ -1406,17 +1406,29 @@ function chainBlock(c) {
       el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/accuracy.md#the-eviction-rule-checked-against-the-chain-25-dec-2026", rel: "noopener" }, "Method on GitHub"))];
 }
 
+// One row per cause named: drops, then per moment and per episode.
+function causeTable(t) {
+  const names = { subnet: "whole subnet dropped", mixed: "subnet dropped and own share fell", validators_stopped: "validators stopped weighting it",
+    share_fell: "other miners score higher" };
+  const pc = t.per_cause || {}, g = t.per_cause_grouped || {};
+  const vcell = (o, k) => el("td", { class: "num" }, fmt.int((o || {})[k] || 0));
+  return el("div", { class: "scroll mt" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Cause named", "Drops", "Confirmed", "Contradicted", "Inconclusive", "Moments: conf. / contr. / inc.", "Episodes: conf. / contr. / inc."]
+        .map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
+      el("tbody", {}, Object.keys(names).filter((c) => (pc[c] || {}).named).map((c) => el("tr", {}, el("td", {}, names[c]),
+        vcell(pc[c], "named"), vcell(pc[c], "holds"), vcell(pc[c], "contradicted"), vcell(pc[c], "cannot_tell"),
+        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).moments || {})[k] || 0)).join(" / ")),
+        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).episodes || {})[k] || 0)).join(" / ")))))));
+}
+
 // Root cause analysis checked against what happened after each diagnosis.
 function rcaBlock(r) {
   const head = el("h2", { id: "rca" }, "Why earnings dropped: does the named cause hold up?");
   if (r && r.available === false) return [head, el("p", { class: "muted" }, "No result has been published yet for this check.")];
   if (!r || !r.totals) return null;
   const t = r.totals;
-  const names = { subnet: "whole subnet dropped", mixed: "subnet dropped and own share fell", validators_stopped: "validators stopped weighting it",
-    share_fell: "other miners score higher" };
-  const pc = t.per_cause || {}, g = t.per_cause_grouped || {};
-  const vcell = (o, k) => el("td", { class: "num" }, fmt.int((o || {})[k] || 0));
   const pm = r.prospective_manifest, ps = r.prospective_score;
+  const ft = ps && ps.totals;
   return [head,
     el("p", { class: "muted" }, "A separate check from the eviction warnings above. Each time a miner's emission fell 30% or more below its level a day earlier, the diagnosis was run " +
       "as the site would have run it then. Its cause is then checked only against the " + (t.future_hours || 12) + " hours of snapshots after it, which the diagnosis never saw."),
@@ -1428,19 +1440,22 @@ function rcaBlock(r) {
         fmt.int(t.episode_gap_blocks || 300) + " blocks apart joined).")),
     el("p", {}, el("b", {}, "All " + fmt.int(t.events) + " drops: "), fmt.int(t.holds) + " confirmed, " + fmt.int(t.contradicted) + " contradicted, " +
       fmt.int(t.cannot_tell) + " inconclusive, " + fmt.int(t.no_cause_named) + " with no cause named. No accuracy percentage is given, because the inconclusive and unexplained drops are a large part."),
-    el("div", { class: "scroll mt" }, el("table", {},
-      el("thead", {}, el("tr", {}, ["Cause named", "Drops", "Confirmed", "Contradicted", "Inconclusive", "Moments: conf. / contr. / inc.", "Episodes: conf. / contr. / inc."]
-        .map((h, k) => el("th", { class: k ? "num" : "" }, h)))),
-      el("tbody", {}, Object.keys(names).filter((c) => (pc[c] || {}).named).map((c) => el("tr", {}, el("td", {}, names[c]),
-        vcell(pc[c], "named"), vcell(pc[c], "holds"), vcell(pc[c], "contradicted"), vcell(pc[c], "cannot_tell"),
-        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).moments || {})[k] || 0)).join(" / ")),
-        el("td", { class: "num" }, ["holds", "contradicted", "cannot_tell"].map((k) => fmt.int(((g[c] || {}).episodes || {})[k] || 0)).join(" / "))))))),
+    causeTable(t),
     el("p", { class: "small muted" }, fmt.int(t.events) + " drops checked; " + fmt.int(t.no_cause_named) + " had no cause named, so the exact cause is not known for them. " +
       (has(t.context_emission_concentrated) ? fmt.int(t.context_emission_concentrated) + " came with emission concentrating on fewer miners (shown as context on the diagnosis, not as a cause). " : "") +
       "Rules " + (t.rca_version || "before version 2") + "; generated " + (r.generated_at || "") + ". Drops whose " + (t.future_hours || 12) + " hours are not over yet are left out. " +
-      "These rules were last changed after looking at these same drops, so this table is not an independent test; the prospective check below is."),
-    pm ? el("div", { class: "notice mt" }, "Prospective check: the rules " + pm.rca_version + " were frozen on " + pm.started_at +
-      "; only drops after that are scored, on new data. " + (ps ? fmt.int(ps.totals.events) + " drops so far (" + ps.generated_at + ")." : "First results after 31 December.")) : null,
+      "These rules were last changed after looking at these same drops, so this table is not an independent test; the check below is."),
+    pm && !ft ? el("div", { class: "notice mt" }, "Prospective check: the rules " + pm.rca_version + " were frozen on " + pm.started_at +
+      "; only drops after that are scored, on new data. First results after 31 December.") : null,
+    ft ? el("h3", { class: "mt" }, "Independent check: drops after the rules were frozen") : null,
+    ft ? el("p", {}, "The rules " + pm.rca_version + " were frozen on " + pm.started_at + ". None of these drops had happened then. ",
+      el("b", {}, fmt.int(ft.events) + " drops: "), fmt.int(ft.holds) + " confirmed, " + fmt.int(ft.contradicted) + " contradicted, " +
+      fmt.int(ft.cannot_tell) + " inconclusive, " + fmt.int(ft.no_cause_named) + " with no cause named.") : null,
+    ft ? causeTable(ft) : null,
+    ft ? el("p", { class: "small muted" }, (ps.note ? ps.note + " " : "") +
+      (ps.near_gap ? fmt.int(ps.near_gap.events) + " drops near the " + (ps.gap_label || "data gap") + " are kept apart (" + fmt.int(ps.near_gap.holds) + " confirmed, " +
+        fmt.int(ps.near_gap.contradicted) + " contradicted, " + fmt.int(ps.near_gap.cannot_tell) + " inconclusive, " + fmt.int(ps.near_gap.no_cause_named) + " with no cause named). " : "") +
+      "Generated " + ps.generated_at + ".") : null,
     el("div", { class: "row" }, el("a", { class: "btn ghost small", href: "/api/rca-accuracy", download: "neuron-doctor-rca-accuracy.json" }, "Download JSON"),
       el("a", { class: "btn ghost small", href: "https://github.com/kemevo/Neuron-Doctor/blob/main/docs/rca-accuracy.md", rel: "noopener" }, "Method on GitHub"))];
 }
