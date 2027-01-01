@@ -14,6 +14,7 @@ from typing import Any
 
 from .models import BLOCK_SECONDS, NeuronRecord, SubnetSnapshot
 from .risk import BLOCKS_PER_DAY, assess, rank_when_immunity_ends
+from .subnet_notes import advice
 
 CRITICAL, WARN, INFO = "critical", "warn", "info"
 
@@ -421,4 +422,6 @@ def check(
                     )
                 )
 
+    for f in findings:  # advice text only: codes, severities and evidence are unchanged
+        f.suggestion = advice(snap.netuid, f.code, f.suggestion)
     return HealthReport(snap.netuid, hotkey, snap.block, role, n.uid, findings, metrics)

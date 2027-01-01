@@ -19,6 +19,11 @@ from typing import Any
 from .health import HealthReport, check, infer_role
 from .models import BLOCK_SECONDS, SubnetSnapshot
 from .risk import eviction_order, registrations_per_day
+from .subnet_notes import advice
+from .subnet_notes import explanation as subnet_explanation
+
+GENERIC_NOT_WEIGHTING = ("Usually validators cannot reach the miner, it answers with errors, "
+                         "or it runs an outdated version.")
 
 BASELINE_HOURS = 24.0
 CHANGE_WINDOW_HOURS = 24.0
@@ -393,16 +398,16 @@ def diagnose(
                 "No validator sets weight on you now, and none did before either, "
                 "so you earn nothing. " if never else
                 "Fewer validators set weight on you than before, so your incentive falls. "
-            ) + (
-                "Usually validators cannot reach the miner, it answers with errors, or it "
-                "runs an outdated version."
-            )
+            ) + GENERIC_NOT_WEIGHTING
             causes.append(Cause(
                 "VALIDATORS_NOT_WEIGHTING",
                 title,
-                explanation,
-                "Test the axon port from another machine, read the miner log for rejected "
-                "or timed-out requests, and compare your version with the subnet's latest.",
+                subnet_explanation(snap.netuid, "VALIDATORS_NOT_WEIGHTING", explanation,
+                                   GENERIC_NOT_WEIGHTING),
+                advice(snap.netuid, "VALIDATORS_NOT_WEIGHTING",
+                       "Test the axon port from another machine, read the miner log for "
+                       "rejected or timed-out requests, and compare your version with the "
+                       "subnet's latest."),
                 ev,
             ))
         # 3. Axon not published.
@@ -410,8 +415,10 @@ def diagnose(
             causes.append(Cause(
                 "AXON_NOT_SERVED",
                 "The miner is not published on chain",
-                "No IP and port are registered for this hotkey, so validators cannot query it.",
-                "Start the miner with the correct external IP and port so it serves its axon.",
+                subnet_explanation(snap.netuid, "AXON_NOT_SERVED", "No IP and port are "
+                                   "registered for this hotkey, so validators cannot query it."),
+                advice(snap.netuid, "AXON_NOT_SERVED", "Start the miner with the correct "
+                       "external IP and port so it serves its axon."),
                 [Evidence("axon", snap.block, None)],
             ))
         # 4. Out-competed: as many validators weight it, but its share of their
