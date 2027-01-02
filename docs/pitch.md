@@ -55,7 +55,7 @@ to change, with the final version; these are only suggestions (updated 1 Jan 202
 | Progress, Done | ends with "public API, MCP server" | add: "early warnings, 14 recorded subnets including the judges' 114, 44 and 80, on-demand checks for any subnet, root causes checked on new data (209 of 234 confirmed, none contradicted), forward test results, ask/MCP against the live site" |
 | Progress, In progress | "more subnets, one-command install, measuring how often the root cause analysis is right, prospective test results, final video" | "PyPI and Docker release, final video" |
 | Prize track | not shown on the page | check that Developer Tools and Infrastructure is selected |
-| Demo video | heading present, no player found in the page text | open the page and check that the video plays |
+| Demo video | plays (checked by the owner on 2 Jan 2027) | replace with the final video before 19 Jan |
 
 The replay figures (92%, 4,474, 88%) have not changed. Update the forward test
 and root cause figures from the accuracy page before the final submission.
